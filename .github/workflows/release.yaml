@@ -12,6 +12,10 @@ on:
           - MINOR
           - MAJOR
         default: PATCH
+      expected_sha:
+        description: 検収済みコミットの完全なSHA
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -24,12 +28,41 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      # 別ブランチからの誤リリースを防止
+      - name: Validate release dispatch
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$GITHUB_REF" != refs/heads/master ]]; then
+            echo "Release は master ブランチからのみ起動できます。" >&2
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "expected_sha には小文字の16進数40桁を指定してください。" >&2
+            exit 1
+          fi
+          if [[ "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo "expected_sha が起動時のコミットと一致しません。" >&2
+            echo "対象コミットと CI 結果を再検収してから、検収済みの SHA で起動し直してください。" >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: master
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
+
+      - name: Verify checked-out commit
+        run: |
+          set -euo pipefail
+
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "チェックアウトしたコミットが起動時のコミットと一致しません。" >&2
+            echo "再実行の前に、チェックアウトの設定とこの実行の対象コミットを確認してください。" >&2
+            exit 1
+          fi
 
       - name: Wait for CI to pass
         env:
@@ -108,14 +141,24 @@ jobs:
           echo "next=v${major}.${minor}.${patch}" >> "$GITHUB_OUTPUT"
 
       - name: Create tag and push
+        env:
+          NEXT_TAG: ${{ steps.next.outputs.next }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if git rev-parse "${{ steps.next.outputs.next }}" >/dev/null 2>&1; then
-            echo "Tag ${{ steps.next.outputs.next }} already exists, skipping (no action needed; the existing tag is used)"
+          set -euo pipefail
+
+          tag_ref="refs/tags/$NEXT_TAG"
+          if git show-ref --verify --quiet "$tag_ref"; then
+            if [[ "$(git rev-parse --verify "${tag_ref}^{commit}")" != "$GITHUB_SHA" ]]; then
+              echo "既存タグ $NEXT_TAG が起動時のコミットを指していません。" >&2
+              echo "タグは変更せず、参照先のコミットと採番結果を確認してください。" >&2
+              exit 1
+            fi
+            echo "起動時のコミットを指す既存タグ $NEXT_TAG を再利用します。"
           else
-            git tag "${{ steps.next.outputs.next }}"
-            git push origin "${{ steps.next.outputs.next }}"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git tag -- "$NEXT_TAG"
+            git push origin "$tag_ref"
           fi
 
       - name: Install uv
