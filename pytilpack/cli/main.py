@@ -127,7 +127,7 @@ def _die_unavailable(command: str, extras: str | None, exc: ImportError) -> None
         install_target = f"'pytilpack[{extras}]'" if extras is not None else "pytilpack"
         print(
             f"pytilpack {command}: 依存パッケージ {exc.name!r} の読み込みに失敗しました ({type(exc).__name__})。\n"
-            "  依存パッケージの版が pytilpack へ対応していない可能性があります。\n"
+            "  依存パッケージのバージョンが pytilpack に対応していない可能性があります。\n"
             f"  pip install -U {install_target} で更新してください。",
             file=sys.stderr,
         )

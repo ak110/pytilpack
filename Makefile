@@ -5,10 +5,10 @@ export UV_FROZEN := 1
 help:
 	@cat Makefile
 
-# 仮想環境を、ロックファイルが選ぶ全依存グループ・extrasと`.python-version`の基準Python版へそろえる。
+# 仮想環境を、ロックファイルが選ぶ全依存グループ・extrasと`.python-version`の基準となるPythonバージョンへそろえる。
 # pyfltrのPython系ツールは`uv run --frozen`でこの仮想環境から起動するため、検査の前に同期する。
-# `uv sync`は余分なパッケージを除き、`--python`は`UV_PYTHON`などで別の版が指定された環境でも
-# 基準の版で仮想環境を再作成する。`uv run`の自動同期は余分なパッケージを残すため、この同期に代えない（uv 0.13.1で確認）。
+# `uv sync`は余分なパッケージを除き、`--python`は`UV_PYTHON`などで別のバージョンが指定された環境でも
+# 基準のバージョンで仮想環境を再作成する。`uv run`の自動同期は余分なパッケージを残すため、この同期に代えない（uv 0.13.1で確認）。
 sync:
 	uv sync --all-groups --all-extras --python "$$(cat .python-version)"
 
@@ -32,10 +32,10 @@ update-actions:
 
 # pyfltrの呼び出しは推奨ガイドから意図して外れ、公開待機の例外を指定する。
 # グローバルuv設定のexclude-newerは公開直後のpyfltrを除外するが、uvxはpyproject.tomlの[tool.uv]を読まないため、
-# コマンドラインでpyfltrだけを例外にして公開直後の版を使う。
+# コマンドラインでpyfltrだけを例外にして公開直後のバージョンを使う。
 # 推奨ガイドの例に加えて`UV_PYTHON`を外す。pyfltrがPython系ツールを起動する`uv run`は`UV_PYTHON`を読み、
-# 別の版が指定されていると同期済みの仮想環境をその版で再作成するため（uv 0.13.1で確認）。
-# 外すと`uv run`は`.python-version`の基準版を選び、`sync`がそろえた仮想環境をそのまま使う。
+# 別のバージョンが指定されていると同期済みの仮想環境をそのバージョンで再作成するため（uv 0.13.1で確認）。
+# 外すと`uv run`は`.python-version`が指定するバージョンを選び、`sync`がそろえた仮想環境をそのまま使う。
 
 # フォーマット + 軽量lint（開発時の手動実行用。自動修正あり）
 format: sync

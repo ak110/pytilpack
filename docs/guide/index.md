@@ -34,7 +34,7 @@ SQLiteの標準ドライバ以外は、URIに対応するDBドライバも同じ
 
 ## extras一覧
 
-| Extra | 対象モジュール | 直接依存パッケージ（版指定を除く） |
+| Extra | 対象モジュール | 直接依存パッケージ（バージョン指定を除く） |
 | --- | --- | --- |
 | `all` | 全モジュール | `azure-identity`、`babel`、`bleach`、`cryptography`、`defusedxml`、`fastapi`、`filelock`、`flask-login`、`flask`、`html5lib`、`hypercorn`、`markdown`、`msal`、`openai`、`pillow`、`pycryptodome`、`pydantic`、`pytest`、`pytest-asyncio`、`python-dotenv`、`pyyaml`、`quart-auth`、`quart`、`sqlalchemy[asyncio]`、`tabulate[widechars]`、`tiktoken`、`tinycss2`、`tqdm`、`uvicorn` |
 | `babel` | `pytilpack.babel` | `babel` |

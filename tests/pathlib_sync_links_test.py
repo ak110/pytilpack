@@ -1,4 +1,5 @@
 import argparse
+import collections
 import dataclasses
 import functools
 import itertools
@@ -18,6 +19,14 @@ Relation = typing.Literal["disjoint", "same", "dst_in_src", "src_in_dst"]
 SRC_STATES: tuple[States, ...] = ("none", "file", "dir", "link_file", "link_dir", "dangling", "link_inside")
 DST_STATES: tuple[States, ...] = (*SRC_STATES, "link_loop", "dir_with_links")
 RELATIONS: tuple[Relation, ...] = ("disjoint", "same", "dst_in_src", "src_in_dst")
+NON_LINK_STATES: frozenset[States] = frozenset({"none", "file", "dir"})
+
+EXPECTED_CASES: dict[Relation, tuple[tuple[int, int], tuple[int, int]]] = {
+    "disjoint": ((36, 12), (216, 16)),
+    "same": ((12, 0), (16, 0)),
+    "dst_in_src": ((36, 12), (216, 16)),
+    "src_in_dst": ((36, 0), (216, 0)),
+}
 
 Entry = tuple[str, bytes | str | None, int]
 Snapshot = dict[str, Entry]
@@ -59,6 +68,8 @@ def _snapshot(root: pathlib.Path) -> Snapshot:
 
 
 def _make(path: pathlib.Path, root: pathlib.Path, state: States, content: str, base: pathlib.Path, old: bool) -> None:
+    if state == "none":
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     if state == "file":
         path.write_text(content)
@@ -192,6 +203,10 @@ def _run(case: Case, base: pathlib.Path) -> str | None:
     if case.relation != "same":
         _make(dst / slot, dst, case.dst_state, "dst-a", base, old=True)
 
+    assert os.path.lexists(dst) == case.dst_exists, case
+    if not case.dst_exists:
+        assert not os.path.lexists(dst.parent), case
+
     dst_rel = dst.relative_to(base).as_posix()
     before = _snapshot(base)
     dst_before = _snapshot(dst)
@@ -256,14 +271,20 @@ def _symlinks_available(tmp_path: pathlib.Path) -> bool:
 
 @pytest.mark.parametrize("relation", RELATIONS)
 @pytest.mark.parametrize("entry", ["api", "cli"])
+@pytest.mark.parametrize("requires_symlinks", [False, True], ids=["no-links", "links"])
 def test_sync_never_changes_outside_destination(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, entry: str, relation: Relation
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, entry: str, relation: Relation, requires_symlinks: bool
 ) -> None:
     monkeypatch.setattr(pytilpack.pathlib.logger, "disabled", True)
     base_root = tmp_path.resolve()
-    if not _symlinks_available(base_root):
+    if requires_symlinks and not _symlinks_available(base_root):
         pytest.skip("シンボリックリンクを作成できない環境のため")
-    cases = _cases(entry, relation)
+    cases = [
+        case
+        for case in _cases(entry, relation)
+        if (case.src_state not in NON_LINK_STATES or case.dst_state not in NON_LINK_STATES) == requires_symlinks
+    ]
+    completed: set[Case] = set()
     failures = []
     for i, case in enumerate(cases):
         base = base_root / f"case{i}"
@@ -271,7 +292,12 @@ def test_sync_never_changes_outside_destination(
         message = _run(case, base)
         if message is not None:
             failures.append(f"{case}: {message}")
+        else:
+            completed.add(case)
     assert not failures, f"{len(failures)}/{len(cases)}件が性質を破った:\n" + "\n".join(failures[:20])
+    assert len(completed) == len(cases), "実行したケースに重複がある"
+    counts = collections.Counter(case.dst_exists for case in completed)
+    assert (counts[True], counts[False]) == EXPECTED_CASES[relation][requires_symlinks]
 
 
 @pytest.mark.parametrize("dst_state", ["none", "file", "dir"])

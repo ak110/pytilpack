@@ -163,7 +163,7 @@ pytilpack = "pytilpack.cli.main:main"
 default-groups = ["dev"]
 # mypy 2.4.0と2.4.1はSyncMixin/AsyncMixin.paginateの条件式で内部エラーになる。
 # https://github.com/python/mypy/issues/22108
-# 2.4.1より新しい版へ解決されmake testが成功したら撤去する。
+# 2.4.1より新しいバージョンへ解決されmake testが成功したら撤去する。
 constraint-dependencies = ["mypy!=2.4.0,!=2.4.1"]
 exclude-newer = "1 day"
 exclude-newer-package = { pyfltr = false, pytilpack = false }
@@ -197,8 +197,8 @@ ty-args = [
     "--ignore", "redundant-cast",
 ]
 # 推奨ガイドの`pylint-args = ["--jobs=4"]`は指定しない。
-# 全検査の基準版であるPython 3.15では、pylintの並列実行が用いるdill（0.4.1時点）が未対応で、
-# pylintが`co_lnotab`の参照で異常終了するため。dillの対応版の公開後に戻す。
+# 全検査の基準となるバージョンであるPython 3.15では、pylintの並列実行が用いるdill（0.4.1時点）が未対応で、
+# pylintが`co_lnotab`の参照で異常終了するため。Python 3.15に対応するdillの公開後に戻す。
 # 口語的な日本語表現を検出する。対象は全ファイルで、
 # 既定の重大度は警告のためCI・pre-commitは失敗しない。
 colloquial-check = true

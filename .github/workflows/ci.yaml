@@ -48,13 +48,13 @@ jobs:
           # UV_FROZENではlockfileの最新性を検査しないため、この検査だけ解除する。
           env --unset=UV_FROZEN XDG_CONFIG_HOME="$config_dir" uv lock --check
 
-      # キャッシュのキーへ使う、イメージが同梱するpyfltrの版。イメージが同梱するツール群はこの版で決まる。
-      - name: イメージ同梱のpyfltrの版
+      # キャッシュのキーへ使う、イメージが同梱するpyfltrのバージョン。イメージが同梱するツール群はこのバージョンで決まる。
+      - name: イメージ同梱のpyfltrのバージョン
         if: ${{ matrix.python-version == '3.15' }}
         id: image
         run: |
           set -euo pipefail
-          # 版の表示を標準エラーへ書く旧版のイメージでも取り出せるよう、両方を受け取る。
+          # バージョン情報を標準エラーへ書く古いイメージでも取り出せるよう、両方を受け取る。
           version="$(pyfltr --version 2>&1 | sed -n 's/^pyfltr //p')"
           test -n "$version"
           echo "pyfltr-version=${version}" >> "$GITHUB_OUTPUT"
@@ -63,7 +63,7 @@ jobs:
       # mise（pyfltr ciのツール導入、約82MB）、pnpm（約129MB）、uv（プロジェクトの依存、約388MB）で、
       # pytestのみのジョブはmiseを増やさなかった。pnpmとuvの増分はレジストリから短時間で取得でき、
       # 保存するとイメージ同梱分（数百MB）まで毎回アーカイブし直すため、全検査のジョブの/cache/miseだけを保存する。
-      # キーは内容を決める入力（イメージのpyfltrの版と設定）のハッシュとし、restore-keysを置かない。
+      # キーは内容を決める入力（イメージのpyfltrのバージョンと設定）のハッシュとし、restore-keysを置かない。
       # 入力が同じ実行は完全一致で復元して保存を省き、イメージの更新後は新しいキーで同梱ツールから作り直す。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ matrix.python-version == '3.15' }}
@@ -74,7 +74,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-groups --all-extras
 
-      # 静的解析は基準とする1つの版だけで実行し、他の版はpytestで実行時互換性だけを検証する。
+      # 静的解析は基準とする1つのPythonバージョンだけで実行し、他のPythonバージョンはpytestで実行時互換性だけを検証する。
       - name: Test with pyfltr（全検査）
         if: ${{ matrix.python-version == '3.15' }}
         run: pyfltr ci --output-format=github-annotations
@@ -84,7 +84,7 @@ jobs:
         run: pyfltr ci --commands=pytest --output-format=github-annotations
 
   # Windowsでの実行時の互換性を検証する。containerを使えないためtestジョブとは分け、
-  # .python-versionの単一版でpytestだけを実行する（静的解析と版の互換性はtestジョブが担う）。
+  # .python-versionが指定するPythonでpytestだけを実行する（静的解析とPythonのバージョン間の互換性はtestジョブが担う）。
   test-windows:
     runs-on: windows-latest
     steps:
