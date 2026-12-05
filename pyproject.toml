@@ -137,7 +137,7 @@ web = [
 [dependency-groups]
 dev = [
     "aiosqlite<0.22", # 0.22 系には不具合があるようで pytest が終わらなくなる
-    "litellm>=1.83.7; python_version < '3.15'",  # 依存先のfastuuidが3.15未対応のため。対応後にマーカーを外す（tests/tiktoken_test.py参照）
+    "litellm>=1.112.0",
     "mkdocs-llmstxt>=0.2",
     "mkdocs-material>=9.6",
     "mkdocs>=1.6",
