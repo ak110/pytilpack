@@ -99,6 +99,28 @@ jobs:
       - name: Test with pyfltr（pytestのみ）
         run: uvx --exclude-newer-package pyfltr=false pyfltr ci --commands=pytest --output-format=github-annotations
 
+  # pytilpack.quart.EncryptedTransportの実ブラウザ（Chromium）の試験。
+  # testジョブのコンテナはChromiumの共有ライブラリを含まず、非rootのためaptで導入できないため、ランナー上で実行する。
+  # 実ブラウザの試験はLinuxだけで実行し、Windowsは単体テストだけにする（サーバー側は純Pythonで、ブラウザ側の挙動はOSに依存しないため）。
+  browser-test:
+    runs-on: ubuntu-latest
+    env:
+      PYTILPACK_REQUIRE_BROWSER_TESTS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Install dependencies
+        run: uv sync --all-groups --all-extras
+
+      - name: Install Chromium for Playwright
+        run: uv run --frozen playwright install --with-deps chromium
+
+      - name: Test with pytest（実ブラウザの試験）
+        run: uv run --frozen pytest tests/quart/encrypted_transport_browser_test.py
+
   # testジョブを待たずに並行して実行し、CI全体の待ち時間をtestジョブの最長の所要までに抑える。
   cli-smoke:
     runs-on: ubuntu-latest

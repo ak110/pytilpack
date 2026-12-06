@@ -1,0 +1,164 @@
+# アプリケーション層の暗号化（`pytilpack.quart.EncryptedTransport`）
+
+`EncryptedTransport`はQuartアプリのブラウザとサーバーの間のリクエストとレスポンスを、HTTPSとは別にアプリケーション層でも暗号化するASGIミドルウェアである。
+ブラウザ側はミドルウェアが配信するService Worker、サーバー側はミドルウェアが暗号化と復号を担うため、アプリのルーティング・テンプレート・fetch・フォームは変更しない。
+
+暗号化の形式はChunked Oblivious HTTP Messages（draft-ietf-ohai-chunked-ohttp-08）の要求と応答で、中身の要求と応答はBinary HTTP（RFC 9292）で直列化する。
+HPKEの組み合わせはDHKEM(P-256, HKDF-SHA256)、HKDF-SHA256、AES-128-GCMである。
+ブラウザ側はWeb Crypto APIだけを使い、外部のJavaScriptライブラリを使わない。
+応答は区切りごとに暗号化して送るため、SSE（`pytilpack.sse`など）も全体を溜めずに届く。
+
+## 導入
+
+`quart` extraで使える。
+
+```python
+import quart
+
+import pytilpack.quart
+
+app = quart.Quart(__name__)
+app.secret_key = "..."  # 全ワーカーで同じ十分に長い乱数
+app.asgi_app = pytilpack.quart.EncryptedTransport(app)
+```
+
+- 暗号化の鍵はアプリの`secret_key`から導く。
+  Quartの`session`と同じく全ワーカーで同じ値を設定すれば、追加の保存先なしで全ワーカーが同じ鍵を使う。
+  `secret_key`が未設定なら、ミドルウェアは暗号化しないまま動かず、最初の要求で設定を促す`RuntimeError`を送出する。
+  `secret_key`を変えると鍵も変わり、ブラウザ側は新しい鍵を取り直して要求を1回だけ再送する。
+- ミドルウェアは、URLの前置き（`APPLICATION_ROOT`、`ProxyFix`の前置き）の直下に受付パス`__transport`を置く。
+  Service Workerのスクリプトと鍵の設定もその下で配信する（例: 前置きが無ければ`/__transport`、`/app`なら`/app/__transport`）。
+- 導入前に、アプリが使うCookieの`Path`が前置き（前置きが無ければ`/`）であることを確かめる（下の「Cookie」）。
+
+### 対象外にするパス
+
+外部のクライアント（ヘルスチェック、Webhook、APIクライアントなど）が使うパスは、`exclude_paths`で対象外にする。
+対象外のパス（URLの前置きより後ろ）とその下のパスは、Service Workerもミドルウェアも素通しにするため、暗号化されない。
+既定は空で、明示したパスだけが対象外になる。
+
+```python
+app.asgi_app = pytilpack.quart.EncryptedTransport(app, exclude_paths=["/healthz", "/webhooks"])
+```
+
+### `ProxyFix`との順序
+
+`EncryptedTransport`で包んだ後に`ProxyFix`で包む（`ProxyFix`を外側にする）。
+`ProxyFix`が設定した前置きの下で、Service Workerのスコープ・受付パス・起動用ページが動く。
+
+```python
+app.asgi_app = pytilpack.quart.EncryptedTransport(app)
+app.asgi_app = pytilpack.quart.ProxyFix(app)
+```
+
+### アプリ独自のService Worker
+
+1つのスコープに登録できるService Workerは1つだけである。
+同じスコープへ自前のService Worker（Web Pushの`push`・`notificationclick`を処理するものなど）を持つアプリは、その処理をミドルウェアへ渡す。
+渡し方は`service_worker_script`（内容）か`service_worker_script_file`（ファイルのパス。要求のたびに読む）である。
+ミドルウェアは渡されたスクリプトを、配信するService Workerの本文の後ろへ組み込む。
+
+```python
+app.asgi_app = pytilpack.quart.EncryptedTransport(app, service_worker_script_file="static/push-worker.js")
+```
+
+- 取り込んだ処理の`push`・`notificationclick`などのイベントは動く。
+  `fetch`イベントはミドルウェアの処理が先に応答するため、取り込んだ処理の`fetch`の応答は使われない。
+- `importScripts`による取り込みは使わない。
+  `importScripts`の取得はService Workerを経由しないため、ミドルウェアが拒否する（下の「保護の範囲」）。
+- 導入後は`navigator.serviceWorker.register`による自前のスクリプトの登録をやめる。
+  登録するとミドルウェアのService Workerが置き換わり、暗号化した通信が止まる。
+  Push購読などで登録を使う処理は、`navigator.serviceWorker.ready`で得た登録を使う。
+- 導入前に同じスコープへ別のスクリプトで登録していた端末では、最初のアクセスで同じ登録のスクリプトだけがミドルウェアのものへ置き換わる
+  （登録自体は変わらないことをChromiumで確かめている）。
+  Push APIの仕様では購読は登録に結び付くため、置き換え後も購読は残る。
+  自動試験のブラウザでは購読を作れないため、購読が実際に残ることは確かめていない（確かめているのは、置き換えの前後で登録が同じであることと、取り込んだ処理へ`push`が届いて通知を出すこと）。
+  移行後に`registration.pushManager.getSubscription()`が`null`を返したら購読し直す処理を入れておく。
+
+### SharedWorkerとDedicated Worker
+
+SharedWorkerの中からの同一オリジンへの要求（fetch、EventSource）も、ページからの要求と同じく暗号化した通信を通る（Chromiumで確かめている）。
+SharedWorkerの要求がService Workerを経由しないブラウザでは、その要求は下の「経由しない要求」として拒否され、平文へは切り替わらない。
+その場合はSharedWorkerの中の要求をページ側からの要求へ切り替える。
+Dedicated Workerは確かめておらず、SharedWorkerと同じ扱いになるとは限らない。
+
+## 保護の範囲
+
+| 段階 | 守る | 守らない（外側に平文で出る） |
+| --- | --- | --- |
+| 最初のアクセス、強制再読み込みなどService Workerを経由しない画面遷移 | 応答（アプリへ渡さず、アプリの内容を含まない起動用ページだけを返す） | その要求のURL・クエリ・ヘッダー・Cookie・本文 |
+| 暗号化した通信の確立後 | 要求のメソッド・パス・クエリ・アプリ向けヘッダー・本文、応答のステータス・ヘッダー（`Set-Cookie`を除く）・本文 | 接続先のホスト名、受付パス、Cookieと`Set-Cookie`、通信量と時刻 |
+| Service Workerが使えない、または無効 | 応答（案内だけを返し、アプリの内容を返さない） | 案内を表示するまでの要求のURL・クエリ・ヘッダー・Cookie・本文 |
+
+- Service Workerを経由しない要求のうち画面遷移以外は、アプリへ渡さずにアプリの内容を含まないエラー（403）を返す。
+  経由しない要求の本文はサーバーに届いた後で捨てるだけで、送信自体は防げない。
+- 起動用ページはService Workerを登録して同じURLを読み直す。読み直しが続く場合は止めて案内を表示し、平文の通信へは切り替えない。
+- 暗号化した通信の確立後の要求は、受付パスへのPOSTになる。
+  ミドルウェアは復号した内容を元の要求としてアプリへ渡すため、アプリから見たパス・クエリ・フォーム・JSON・ファイルは暗号化しない場合と同じになる。
+
+## Cookie
+
+Service WorkerはHttpOnlyのCookieを読み書きできないため、Cookieと`Set-Cookie`は暗号化せず、外側の通常のヘッダーのまま扱う。
+ブラウザは外側の要求の送信先（受付パス）でCookieを選ぶため、受付パスへ届くCookieだけが使える。
+
+- 使えるもの: `Path=/`か前置きのパスのCookie（Quartの`session`、`quart_auth`の既定。`ProxyFix`が`SESSION_COOKIE_PATH`と`QUART_AUTH_COOKIE_PATH`へ前置きを設定する場合も含む）。
+- `Path`を省いたCookie: 送られる範囲が元より広がらないよう、ミドルウェアは元の要求のパスから求めた既定のパス（RFC 6265 §5.1.4）を`Path`として明示して付ける。
+  `/login`や`/app/login`への応答なら既定のパスは前置き（または`/`）になり、受付パスへ届く。
+  `/account/login`への応答なら`Path=/account`になり、範囲は元のままだが受付パスへ届かない。
+- 使えないもの: 受付パスを含まない狭い`Path`のCookie（上の既定のパスを含む）。
+  ミドルウェアは応答にこれを見つけたら警告をログに出す。
+
+## Referer
+
+Service Workerのスコープの外にある同じオリジンへの要求（ブラウザが自動で取得する`/favicon.ico`、前置きの外を指す画像やリンクなど）は、Service Workerを経由せずに平文で送られる。
+この要求の`Referer`に暗号化した画面のURL（パスとクエリ）が載らないよう、Service Workerは組み立てる応答に`Referrer-Policy: strict-origin`を付ける。
+外側の要求の`Referer`はオリジンだけになる。
+
+暗号化した要求では、ミドルウェアは外側の`Referer`をアプリへ渡さず、Service Workerが封筒に入れた`Referer`を渡す。
+アプリが応答で`Referrer-Policy`を指定しない場合、Service Workerはブラウザの既定（`strict-origin-when-cross-origin`）で同じオリジンへ送られる値（要求元の画面のURL）を封筒の`Referer`にする。
+このため、アプリが受け取る`Referer`は暗号化しない場合と同じになる。
+
+アプリが`Referrer-Policy`を指定した場合（応答のヘッダー、HTMLの`<meta name="referrer">`、要素の`referrerpolicy`属性、`fetch`の`referrerPolicy`）、Service Workerはその指定を上書きしない。
+
+- スコープの外への要求の`Referer`もその指定に従う。
+  同じオリジンへパスを送る指定にすると、スコープの外への要求に画面のパスとクエリが平文で出る。
+  該当する指定は`same-origin`、`strict-origin-when-cross-origin`、`no-referrer-when-downgrade`、`origin-when-cross-origin`、`unsafe-url`である。
+- 封筒に入れる`Referer`はブラウザがその指定で求めた値になる。
+  ただし`strict-origin`を指定した場合は既定の場合と区別できないため、アプリが受け取る`Referer`は要求元の画面のURLになる。
+- `fetch`の`referrer`で参照元を明示した要求も、指定の無い場合は要求元の画面のURLになる。
+
+## リダイレクトと再送
+
+- 画面遷移ではアドレスバーのURLがリダイレクト先へ変わり、fetchでは要求の`redirect`の指定どおりに振る舞う。
+- Service Workerが自動で再送するのは、サーバーが「アプリへ渡していない」と明示して拒否した場合（鍵の変更、形式の版の不一致）だけである。
+  通信の失敗や応答の欠落では、更新系の要求が二重に実行されないよう再送せず、fetchにはエラー、画面遷移にはエラー画面を返す。
+- pytilpackの更新で形式が変わった時も、上の明示された拒否から、Service Workerの更新と再送で利用を続けられる。
+
+## 撤去の手順
+
+受付パスが見つからない状態（404や接続失敗）は一時的な障害と区別できないため、Service Workerは撤去として扱わずエラー画面を返す。
+エラー画面の「再読み込み」を押すと、Service Workerの登録を解除して同じURLを読み直す（読み直す時のURLは暗号化されない）。
+ミドルウェアが動いていれば起動用ページから暗号化した通信を作り直し、撤去済みなら通常の表示に戻る。
+
+撤去は次の順に行う。
+
+1. `uninstall=True`（解除モード）で動かす。
+   解除モードのミドルウェアは、残ったService Workerを自身の登録を解除するものへ更新させ、要求を平文のままアプリへ渡す。
+   更新前のService Workerが送る受付パスへの要求も処理し続ける。
+2. 受付パスへの要求がアクセスログに現れなくなったことを確かめてから、ミドルウェアを外す。
+3. その後に再訪した端末は、エラー画面の「再読み込み」で通常の表示に戻る。
+
+```python
+app.asgi_app = pytilpack.quart.EncryptedTransport(app, uninstall=True)
+```
+
+## 限界
+
+- Cookieは暗号化されず、受付パスを含まない狭い`Path`のCookieは使えない。
+- アプリが`Referrer-Policy`で同じオリジンへパスを送る指定をした場合は、Service Workerのスコープの外への要求の`Referer`に画面のパスとクエリが出る（上の「Referer」）。
+- 配信するHTML・JavaScript（起動用ページ、Service Worker）を通信の途中で書き換えられる場合は保護されない。
+- 再送（リプレイ）の防止は行わない。
+- WebSocketは対象外で、ミドルウェアは変更せずに通す。
+- 暗号化した応答はブラウザのHTTPキャッシュに載らない。
+  静的ファイルを対象外のパスにすれば通常のキャッシュが有効になるが、暗号化されなくなる。
+- 要求の本文はService Worker内で全体を読んでから暗号化し、サーバー側も全体を復号してからアプリへ渡す。
+  受け付ける大きさの上限はQuartの`MAX_CONTENT_LENGTH`に従う。

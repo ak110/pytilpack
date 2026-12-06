@@ -40,6 +40,7 @@ plugins:
           - index.md: ドキュメント入口
           - guide/index.md: インストール・extras一覧・モジュール一覧
           - guide/cli.md: CLIコマンド
+          - guide/encrypted-transport.md: アプリケーション層の暗号化（pytilpack.quart.EncryptedTransport）
 
 markdown_extensions:
   - admonition
@@ -56,6 +57,7 @@ nav:
   - 使い方:
       - 概要: guide/index.md
       - CLIコマンド: guide/cli.md
+      - アプリケーション層の暗号化: guide/encrypted-transport.md
   - 開発:
       - 概要: development/index.md
       - 開発手順: development/development.md

@@ -1,6 +1,7 @@
 # flake8: noqa
 
 from .asserts import *
+from .encrypted_transport import *
 from .i18n import *
 from .misc import *
 from .proxy_fix import *
@@ -26,5 +27,6 @@ __all__ = [
     "get_routes",
     "run",
     "ProxyFix",
+    "EncryptedTransport",
 ]
 # arid: enable

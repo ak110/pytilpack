@@ -1,0 +1,534 @@
+"use strict";
+(() => {
+  const VERSION = __PYTILPACK_TRANSPORT_VERSION__;
+  const BASE = __PYTILPACK_TRANSPORT_BASE__;
+  const SCOPE = __PYTILPACK_TRANSPORT_SCOPE__;
+  const EXCLUDE = __PYTILPACK_TRANSPORT_EXCLUDE__;
+  const RESEND_MESSAGE = "pytilpack-transport-resend";
+  const REFERRER_POLICY = "strict-origin";
+  const KEM_P256 = 0x0010;
+  const KDF_HKDF_SHA256 = 0x0001;
+  const AEAD_AES_128_GCM = 0x0001;
+  const CHUNK_SIZE = 65536;
+  const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
+  const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+  const encoder = new TextEncoder();
+  const EMPTY = new Uint8Array(0);
+  const FINAL = encoder.encode("final");
+  const subtle = self.crypto.subtle;
+
+  class TransportError extends Error {}
+  class Rejected extends TransportError {
+    constructor(reason) {
+      super(`rejected: ${reason}`);
+      this.reason = reason;
+    }
+  }
+
+  function concat(...parts) {
+    let length = 0;
+    for (const part of parts) length += part.length;
+    const out = new Uint8Array(length);
+    let offset = 0;
+    for (const part of parts) {
+      out.set(part, offset);
+      offset += part.length;
+    }
+    return out;
+  }
+
+  function i2osp(value, length) {
+    const out = new Uint8Array(length);
+    let rest = value;
+    for (let i = length - 1; i >= 0 && rest > 0; i--) {
+      out[i] = rest % 256;
+      rest = Math.floor(rest / 256);
+    }
+    return out;
+  }
+
+  function xor(a, b) {
+    return a.map((value, i) => value ^ b[i]);
+  }
+
+  function encodeVarint(value) {
+    if (value < 0x40) return Uint8Array.of(value);
+    if (value < 0x4000) return Uint8Array.of(0x40 | (value >> 8), value & 0xff);
+    if (value < 0x40000000) return i2osp(value + 0x80000000, 4);
+    const out = i2osp(value, 8);
+    out[0] |= 0xc0;
+    return out;
+  }
+
+  function base64UrlDecode(text) {
+    const base64 = text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4);
+    return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  }
+
+
+  async function hmac(key, data) {
+    const cryptoKey = await subtle.importKey("raw", key.length ? key : new Uint8Array(32), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return new Uint8Array(await subtle.sign("HMAC", cryptoKey, data));
+  }
+
+  const extract = (salt, ikm) => hmac(salt, ikm);
+
+  async function expand(prk, info, length) {
+    let out = EMPTY;
+    let block = EMPTY;
+    for (let counter = 1; out.length < length; counter++) {
+      block = await hmac(prk, concat(block, info, Uint8Array.of(counter)));
+      out = concat(out, block);
+    }
+    return out.slice(0, length);
+  }
+
+  const HPKE_V1 = encoder.encode("HPKE-v1");
+  const KEM_SUITE_ID = concat(encoder.encode("KEM"), i2osp(KEM_P256, 2));
+  const HPKE_SUITE_ID = concat(encoder.encode("HPKE"), i2osp(KEM_P256, 2), i2osp(KDF_HKDF_SHA256, 2), i2osp(AEAD_AES_128_GCM, 2));
+
+  const labeledExtract = (suiteId, salt, label, ikm) => extract(salt, concat(HPKE_V1, suiteId, encoder.encode(label), ikm));
+  const labeledExpand = (suiteId, prk, label, info, length) =>
+    expand(prk, concat(i2osp(length, 2), HPKE_V1, suiteId, encoder.encode(label), info), length);
+
+  const aesKey = (raw) => subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+
+  async function aeadSeal(key, nonce, aad, plaintext) {
+    return new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aad }, key, plaintext));
+  }
+
+  async function aeadOpen(key, nonce, aad, ciphertext) {
+    try {
+      return new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: nonce, additionalData: aad }, key, ciphertext));
+    } catch {
+      throw new TransportError("decryption failed");
+    }
+  }
+
+  async function setupSender(config) {
+    const header = concat(Uint8Array.of(config.keyId), i2osp(KEM_P256, 2), i2osp(KDF_HKDF_SHA256, 2), i2osp(AEAD_AES_128_GCM, 2));
+    const info = concat(encoder.encode("message/bhttp chunked request"), Uint8Array.of(0), header);
+    const ephemeral = await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const enc = new Uint8Array(await subtle.exportKey("raw", ephemeral.publicKey));
+    const recipient = await subtle.importKey("raw", config.publicKey, { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const dh = new Uint8Array(await subtle.deriveBits({ name: "ECDH", public: recipient }, ephemeral.privateKey, 256));
+    const eaePrk = await labeledExtract(KEM_SUITE_ID, EMPTY, "eae_prk", dh);
+    const sharedSecret = await labeledExpand(KEM_SUITE_ID, eaePrk, "shared_secret", concat(enc, config.publicKey), 32);
+    const pskIdHash = await labeledExtract(HPKE_SUITE_ID, EMPTY, "psk_id_hash", EMPTY);
+    const infoHash = await labeledExtract(HPKE_SUITE_ID, EMPTY, "info_hash", info);
+    const context = concat(Uint8Array.of(0), pskIdHash, infoHash);
+    const secret = await labeledExtract(HPKE_SUITE_ID, sharedSecret, "secret", EMPTY);
+    const key = await aesKey(await labeledExpand(HPKE_SUITE_ID, secret, "key", context, 16));
+    const baseNonce = await labeledExpand(HPKE_SUITE_ID, secret, "base_nonce", context, 12);
+    const exporterSecret = await labeledExpand(HPKE_SUITE_ID, secret, "exp", context, 32);
+    let seq = 0;
+    return {
+      header: concat(header, enc),
+      enc,
+      async seal(aad, plaintext) {
+        const ciphertext = await aeadSeal(key, xor(baseNonce, i2osp(seq, 12)), aad, plaintext);
+        seq++;
+        return ciphertext;
+      },
+      exportSecret: (label, length) => labeledExpand(HPKE_SUITE_ID, exporterSecret, "sec", encoder.encode(label), length),
+    };
+  }
+
+
+  let configPromise = null;
+
+  function loadConfig(force) {
+    if (!configPromise || force) {
+      const promise = (async () => {
+        const response = await fetch(`${BASE}/config`, { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) throw new TransportError(`config: HTTP ${response.status}`);
+        const config = await response.json();
+        if (config.kem_id !== KEM_P256 || config.kdf_id !== KDF_HKDF_SHA256 || config.aead_id !== AEAD_AES_128_GCM) {
+          throw new TransportError("unsupported key configuration");
+        }
+        return { keyId: config.key_id, publicKey: base64UrlDecode(config.public_key) };
+      })();
+      promise.catch(() => {
+        if (configPromise === promise) configPromise = null;
+      });
+      configPromise = promise;
+    }
+    return configPromise;
+  }
+
+
+  function encodeString(bytes) {
+    return concat(encodeVarint(bytes.length), bytes);
+  }
+
+  function encodeRequest(request) {
+    const url = new URL(request.url);
+    const fields = concat(
+      ...request.headers.map(([name, value]) => concat(encodeString(encoder.encode(name.toLowerCase())), encodeString(encoder.encode(value)))),
+    );
+    return concat(
+      encodeVarint(0),
+      encodeString(encoder.encode(request.method)),
+      encodeString(encoder.encode(url.protocol.slice(0, -1))),
+      encodeString(encoder.encode(url.host)),
+      encodeString(encoder.encode(url.pathname + url.search)),
+      encodeString(fields),
+      encodeString(request.body || EMPTY),
+      encodeVarint(0),
+    );
+  }
+
+  class ByteQueue {
+    constructor(iterator) {
+      this.iterator = iterator;
+      this.parts = [];
+      this.length = 0;
+      this.done = false;
+    }
+
+    async fill() {
+      if (this.done) return false;
+      const { value, done } = await this.iterator.next();
+      if (done) {
+        this.done = true;
+        return false;
+      }
+      if (value.length) {
+        this.parts.push(value);
+        this.length += value.length;
+      }
+      return true;
+    }
+
+    async read(length) {
+      while (this.length < length) {
+        if (!(await this.fill())) throw new TransportError("message truncated");
+      }
+      const joined = concat(...this.parts);
+      this.parts = joined.length > length ? [joined.subarray(length)] : [];
+      this.length -= length;
+      return joined.slice(0, length);
+    }
+
+    async varint() {
+      const first = (await this.read(1))[0];
+      let value = first & 0x3f;
+      for (const byte of await this.read((1 << (first >> 6)) - 1)) value = value * 256 + byte;
+      return value;
+    }
+
+    async readToEnd() {
+      while (await this.fill());
+      const out = concat(...this.parts);
+      this.parts = [];
+      this.length = 0;
+      return out;
+    }
+  }
+
+  async function* readStream(stream) {
+    const reader = stream.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        yield value;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  async function* openResponseChunks(stream, sender) {
+    const queue = new ByteQueue(readStream(stream));
+    const responseNonce = await queue.read(16);
+    const secret = await sender.exportSecret("message/bhttp chunked response", 16);
+    const prk = await extract(concat(sender.enc, responseNonce), secret);
+    const key = await aesKey(await expand(prk, encoder.encode("key"), 16));
+    const baseNonce = await expand(prk, encoder.encode("nonce"), 12);
+    for (let counter = 0; ; counter++) {
+      const length = await queue.varint();
+      const nonce = xor(baseNonce, i2osp(counter, 12));
+      if (length === 0) {
+        yield await aeadOpen(key, nonce, FINAL, await queue.readToEnd());
+        return;
+      }
+      const plaintext = await aeadOpen(key, nonce, EMPTY, await queue.read(length));
+      if (!plaintext.length) throw new TransportError("empty chunk");
+      yield plaintext;
+    }
+  }
+
+  async function readFields(queue) {
+    const decoder = new TextDecoder();
+    const fields = [];
+    for (;;) {
+      const nameLength = await queue.varint();
+      if (nameLength === 0) return fields;
+      const name = decoder.decode(await queue.read(nameLength));
+      fields.push([name, decoder.decode(await queue.read(await queue.varint()))]);
+    }
+  }
+
+  async function parseResponse(chunks, abort) {
+    const queue = new ByteQueue(chunks);
+    if ((await queue.varint()) !== 3) throw new TransportError("unexpected response framing");
+    let status;
+    let headers;
+    do {
+      status = await queue.varint();
+      headers = await readFields(queue);
+    } while (status >= 100 && status < 200);
+    const body = new ReadableStream({
+      async pull(controller) {
+        try {
+          const length = await queue.varint();
+          if (length) {
+            controller.enqueue(await queue.read(length));
+            return;
+          }
+          await readFields(queue);
+          if ((await queue.readToEnd()).some((byte) => byte !== 0)) throw new TransportError("trailing data");
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        }
+      },
+      cancel() {
+        abort.abort();
+      },
+    });
+    return { status, headers, body };
+  }
+
+
+  async function transport(request, config) {
+    const sender = await setupSender(config);
+    const plaintext = encodeRequest(request);
+    const parts = [sender.header];
+    for (let offset = 0; offset < plaintext.length; offset += CHUNK_SIZE) {
+      const sealed = await sender.seal(EMPTY, plaintext.subarray(offset, offset + CHUNK_SIZE));
+      parts.push(encodeVarint(sealed.length), sealed);
+    }
+    parts.push(Uint8Array.of(0), await sender.seal(FINAL, EMPTY));
+    const abort = new AbortController();
+    const response = await fetch(BASE, {
+      method: "POST",
+      body: concat(...parts),
+      headers: { "content-type": "message/ohttp-chunked-req", "x-transport-version": VERSION },
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      signal: abort.signal,
+    });
+    const reject = response.headers.get("x-transport-reject");
+    if (reject) throw new Rejected(reject);
+    if (response.status !== 200 || response.headers.get("content-type") !== "message/ohttp-chunked-res") {
+      throw new TransportError(`transport: HTTP ${response.status}`);
+    }
+    return parseResponse(openResponseChunks(response.body, sender), abort);
+  }
+
+  async function send(request, allowResend) {
+    try {
+      return await transport(request, await loadConfig(false));
+    } catch (error) {
+      if (!(error instanceof Rejected)) throw error;
+      if (error.reason === "key") return transport(request, await loadConfig(true));
+      if (error.reason === "version" && allowResend) return resendWithUpdatedWorker(request);
+      throw error;
+    }
+  }
+
+  function headerValue(headers, name) {
+    const found = headers.find(([key]) => key === name);
+    return found ? found[1] : null;
+  }
+
+  async function exchange(request, allowResend) {
+    let current = request;
+    for (let i = 0; i < 20; i++) {
+      const response = await send(current, allowResend);
+      const location = headerValue(response.headers || [], "location");
+      if (response.passthrough || !REDIRECT_STATUS.has(response.status) || !location) return response;
+      if (current.mode === "navigate" || current.redirect === "manual") return response;
+      if (current.redirect === "error") throw new TransportError("redirect not allowed");
+      response.body.cancel().catch(() => {});
+      const next = new URL(location, current.url);
+      if (next.origin !== self.location.origin) return { passthrough: next.href };
+      const toGet = response.status === 303 || ((response.status === 301 || response.status === 302) && current.method === "POST");
+      current = {
+        ...current,
+        url: next.href,
+        method: toGet ? "GET" : current.method,
+        body: toGet ? null : current.body,
+        headers: toGet ? current.headers.filter(([name]) => !name.toLowerCase().startsWith("content-")) : current.headers,
+      };
+    }
+    throw new TransportError("too many redirects");
+  }
+
+
+  function updatedWorker() {
+    const registration = self.registration;
+    const ready = (worker) => worker && worker !== self.serviceWorker && ["installed", "activating", "activated"].includes(worker.state);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new TransportError("worker update timed out")), 30000);
+      const check = () => {
+        const worker = [registration.waiting, registration.active].find(ready);
+        if (worker) {
+          clearTimeout(timer);
+          resolve(worker);
+          return true;
+        }
+        return false;
+      };
+      if (check()) return;
+      const candidate = registration.installing;
+      if (!candidate) {
+        clearTimeout(timer);
+        reject(new TransportError("no updated worker"));
+        return;
+      }
+      candidate.addEventListener("statechange", () => {
+        if (check()) return;
+        if (candidate.state === "redundant") {
+          clearTimeout(timer);
+          reject(new TransportError("updated worker became redundant"));
+        }
+      });
+    });
+  }
+
+  async function resendWithUpdatedWorker(request) {
+    await self.registration.update();
+    const worker = await updatedWorker();
+    const channel = new MessageChannel();
+    const reply = new Promise((resolve) => {
+      channel.port1.onmessage = (event) => resolve(event.data);
+    });
+    worker.postMessage({ type: RESEND_MESSAGE, request }, [channel.port2]);
+    const data = await reply;
+    if (data.error) throw new TransportError(data.error);
+    if (data.passthrough) return { passthrough: data.passthrough };
+    return { status: data.status, headers: data.headers, body: data.body };
+  }
+
+  self.addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || data.type !== RESEND_MESSAGE || !event.ports[0]) return;
+    const port = event.ports[0];
+    event.waitUntil(
+      (async () => {
+        try {
+          const response = await exchange(data.request, false);
+          if (response.passthrough) {
+            port.postMessage({ passthrough: response.passthrough });
+            return;
+          }
+          let finish;
+          const finished = new Promise((resolve) => {
+            finish = resolve;
+          });
+          const relay = new TransformStream({ flush: () => finish() });
+          response.body.pipeTo(relay.writable).catch(() => finish());
+          port.postMessage({ status: response.status, headers: response.headers, body: relay.readable }, [relay.readable]);
+          await finished;
+        } catch (error) {
+          port.postMessage({ error: String(error) });
+        }
+      })(),
+    );
+  });
+
+
+  function pathMatches(base, path) {
+    return path === base || (path.startsWith(base) && (base.endsWith("/") || path[base.length] === "/"));
+  }
+
+  function shouldHandle(request) {
+    const url = new URL(request.url);
+    if (url.origin !== self.location.origin || !url.pathname.startsWith(SCOPE)) return false;
+    if (pathMatches(BASE, url.pathname)) return false;
+    return !EXCLUDE.some((path) => pathMatches(path, url.pathname));
+  }
+
+  function toResponse(response, request) {
+    if (response.passthrough) return fetch(response.passthrough);
+    const location = headerValue(response.headers, "location");
+    if (REDIRECT_STATUS.has(response.status) && location && (request.mode === "navigate" || request.redirect === "manual")) {
+      response.body.cancel().catch(() => {});
+      return Response.redirect(new URL(location, request.url).href, response.status);
+    }
+    const headers = new Headers();
+    for (const [name, value] of response.headers) {
+      try {
+        headers.append(name, value);
+      } catch {
+      }
+    }
+    if (!headers.has("referrer-policy")) headers.set("referrer-policy", REFERRER_POLICY);
+    const nullBody = NULL_BODY_STATUS.has(response.status) || request.method === "HEAD";
+    if (nullBody) response.body.pipeTo(new WritableStream()).catch(() => {});
+    return new Response(nullBody ? null : response.body, { status: response.status, headers });
+  }
+
+  function errorPage() {
+    const ja = (self.navigator.language || "").startsWith("ja");
+    const title = ja ? "ページを表示できません" : "This page cannot be displayed";
+    const message = ja
+      ? "サーバーとの暗号化した通信に失敗しました。再読み込みを押すと、通信を準備し直してページを読み直します（読み直すURLは暗号化されません）。"
+      : "The encrypted connection to the server failed. Press Reload to set up the connection again and reload the page (the URL is sent unencrypted).";
+    const label = ja ? "再読み込み" : "Reload";
+    const scope = JSON.stringify(SCOPE).replace(/</g, "\\u003c");
+    const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body><h1>${title}</h1><p>${message}</p><button id="pytilpack-transport-reload" type="button">${label}</button><script>
+document.getElementById("pytilpack-transport-reload").addEventListener("click", async () => {
+  const registration = await navigator.serviceWorker.getRegistration(${scope});
+  if (registration) await registration.unregister();
+  location.reload();
+});
+</script></body></html>`;
+    return new Response(html, { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
+
+  async function originalReferrer(event) {
+    const request = event.request;
+    if (request.referrerPolicy !== REFERRER_POLICY || !request.referrer || !event.clientId) return request.referrer;
+    const client = await self.clients.get(event.clientId);
+    if (!client) return request.referrer;
+    const url = new URL(client.url);
+    url.hash = "";
+    url.username = "";
+    url.password = "";
+    return url.href;
+  }
+
+  async function respond(event) {
+    const request = event.request;
+    try {
+      const hasBody = request.method !== "GET" && request.method !== "HEAD";
+      const referrer = await originalReferrer(event);
+      const data = {
+        method: request.method,
+        url: request.url,
+        headers: referrer ? [...request.headers, ["referer", referrer]] : [...request.headers],
+        body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
+        redirect: request.redirect,
+        mode: request.mode,
+      };
+      const response = await toResponse(await exchange(data, true), data);
+      if (request.mode !== "navigate" || response.body === null) return response;
+      const body = await response.arrayBuffer();
+      return new Response(body, { status: response.status, headers: response.headers });
+    } catch (error) {
+      console.warn("pytilpack transport:", error);
+      return request.mode === "navigate" ? errorPage() : Response.error();
+    }
+  }
+
+  self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+  self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+  self.addEventListener("fetch", (event) => {
+    if (shouldHandle(event.request)) event.respondWith(respond(event));
+  });
+})();

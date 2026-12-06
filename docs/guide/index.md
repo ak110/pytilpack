@@ -51,7 +51,7 @@ SQLiteの標準ドライバ以外は、URIに対応するDBドライバも同じ
 | `pydantic` | `pytilpack.pydantic` | `pydantic` |
 | `pytest` | `pytilpack.pytest` | `pytest`、`pytest-asyncio` |
 | `pyyaml` | `pytilpack.yaml` | `pyyaml` |
-| `quart` | `pytilpack.quart`、`pytilpack.quart_auth` | `defusedxml`、`html5lib`、`hypercorn`、`quart-auth`、`quart`、`uvicorn` |
+| `quart` | `pytilpack.quart`、`pytilpack.quart_auth` | `cryptography`、`defusedxml`、`html5lib`、`hypercorn`、`quart-auth`、`quart`、`uvicorn` |
 | `sqlalchemy` | `pytilpack.sqlalchemy` | `sqlalchemy[asyncio]`、`tabulate[widechars]` |
 | `tiktoken` | `pytilpack.tiktoken` | `openai`、`pillow`、`tiktoken` |
 | `tqdm` | `pytilpack.tqdm` | `tqdm` |
@@ -79,7 +79,7 @@ APIの詳細は[ソースコード](https://github.com/ak110/pytilpack/tree/mast
 - `pytilpack.fastapi`
 - `pytilpack.flask`
 - `pytilpack.flask_login`
-- `pytilpack.quart`
+- `pytilpack.quart`: `EncryptedTransport`はブラウザとの通信をアプリケーション層でも暗号化するASGIミドルウェア（[使い方](encrypted-transport.md)）
 - `pytilpack.quart_auth`
 
 ### データ処理・シリアライゼーション

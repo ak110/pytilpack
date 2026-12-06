@@ -1,0 +1,696 @@
+import asyncio
+import collections
+import contextlib
+import dataclasses
+import logging
+import os
+import pathlib
+import sys
+import threading
+import typing
+
+import pytest
+import quart
+import quart_auth
+
+import pytilpack.quart
+
+playwright_api = pytest.importorskip("playwright.async_api")
+playwright_sync_api = pytest.importorskip("playwright.sync_api")
+
+
+def _chromium_installed() -> bool:
+    with playwright_sync_api.sync_playwright() as playwright:
+        return pathlib.Path(playwright.chromium.executable_path).exists()
+
+
+if sys.platform == "win32":
+    pytest.skip("実ブラウザの試験はLinuxのCIで実行する", allow_module_level=True)
+if not _chromium_installed():
+    if os.environ.get("PYTILPACK_REQUIRE_BROWSER_TESTS") == "1":
+        raise RuntimeError("PlaywrightのChromiumが導入されていない。uv run playwright install --with-deps chromium を実行する")
+    pytest.skip(
+        "PlaywrightのChromiumが未導入のため実ブラウザの試験を省く（uv run playwright install chromium で導入する）",
+        allow_module_level=True,
+    )
+
+pytestmark = pytest.mark.timeout(120)
+
+_EXCLUDE = ["/_pytilpack_quart_dummy", "/health"]
+
+
+@dataclasses.dataclass
+class _Exchange:
+    method: str
+    path: str
+    query: bytes
+    request_headers: list[tuple[bytes, bytes]]
+    request_body: bytearray = dataclasses.field(default_factory=bytearray)
+    status: int = 0
+    response_headers: list[tuple[bytes, bytes]] = dataclasses.field(default_factory=list)
+    response_body: bytearray = dataclasses.field(default_factory=bytearray)
+
+    def raw(self) -> bytes:
+        parts = [self.method.encode(), self.path.encode(), self.query, bytes(self.request_body), bytes(self.response_body)]
+        for name, value in self.request_headers + self.response_headers:
+            parts += [name, value]
+        return b"\n".join(parts)
+
+
+class _Recorder:
+    def __init__(self, prefix: str = "") -> None:
+        self.target: typing.Any = None
+        self.prefix = prefix
+        self.exchanges: list[_Exchange] = []
+        self.fault: str | None = None
+
+    async def __call__(self, scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
+        if scope["type"] != "http":
+            await self.target(scope, receive, send)
+            return
+        path: str = scope["path"]
+        headers: list[tuple[bytes, bytes]] = list(scope["headers"])
+        if self.prefix and path.startswith(self.prefix + "/"):
+            headers.append((b"x-forwarded-prefix", self.prefix.encode()))
+            scope = dict(scope, headers=headers)
+        exchange = _Exchange(scope["method"], path, scope["query_string"], headers)
+        self.exchanges.append(exchange)
+
+        async def recording_receive():
+            message = await receive()
+            exchange.request_body += message.get("body", b"")
+            return message
+
+        fault = self.fault if path.endswith("/__transport") else None
+        if fault in ("404", "503"):
+            await recording_receive()
+            await send({"type": "http.response.start", "status": int(fault), "headers": []})
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+            return
+
+        async def recording_send(message: dict[str, typing.Any]) -> None:
+            if message["type"] == "http.response.start":
+                exchange.status = message["status"]
+                exchange.response_headers = list(message.get("headers", []))
+            elif message["type"] == "http.response.body":
+                if fault == "truncate" and not message.get("more_body", False):
+                    message = {"type": "http.response.body", "body": b"", "more_body": False}
+                exchange.response_body += bytes(message.get("body", b""))
+            await send(message)
+
+        await self.target(scope, recording_receive, recording_send)
+
+    def dump(self) -> bytes:
+        return b"\n".join(exchange.raw() for exchange in self.exchanges)
+
+    def transport_posts(self) -> list[_Exchange]:
+        return [e for e in self.exchanges if e.method == "POST" and e.path.endswith("/__transport")]
+
+    def assert_hidden(self, *markers: str) -> None:
+        dump = self.dump()
+        for marker in markers:
+            assert marker.encode() not in dump, f"外側の記録に目印が現れた: {marker}"
+
+
+@dataclasses.dataclass
+class _Site:
+    app: quart.Quart
+    transport: pytilpack.quart.EncryptedTransport
+    recorder: _Recorder
+    raw_app: typing.Any
+    calls: collections.Counter
+    received: dict[str, typing.Any]
+    sse_continue: threading.Event
+    base_url: str = ""
+
+    def use_middleware(self, enabled: bool) -> None:
+        self.recorder.target = self.transport if enabled else self.raw_app
+
+
+_SHARED_WORKER = """
+onconnect = async (event) => {
+  const port = event.ports[0];
+  const response = await fetch("api/json", {
+    method: "POST",
+    headers: {"content-type": "application/json", "x-marker": "MARK-SW-HEADER"},
+    body: JSON.stringify({value: "MARK-SW-FETCH"}),
+  });
+  const json = await response.json();
+  const source = new EventSource("events?tag=MARK-SW-ES");
+  source.onmessage = (message) => {
+    source.close();
+    port.postMessage({json, event: message.data});
+  };
+};
+"""
+
+_PUSH_SCRIPT = """
+async function notifyClients(message) {
+  const clients = await self.clients.matchAll({includeUncontrolled: true});
+  for (const client of clients) client.postMessage(message);
+}
+self.addEventListener("push", (event) => {
+  const text = event.data ? event.data.text() : "";
+  event.waitUntil((async () => {
+    let shown = "ok";
+    try {
+      await self.registration.showNotification("app notification", {body: text, tag: "app"});
+    } catch (error) {
+      shown = error.name + ": " + error.message;
+    }
+    await notifyClients({kind: "push", text, shown});
+  })());
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    await notifyClients({kind: "notificationclick", tag: event.notification.tag});
+    await self.clients.openWindow("opened-from-notification").catch(() => null);
+  })());
+});
+self.addEventListener("message", (event) => {
+  if (!event.data || event.data.type !== "test-dispatch-notificationclick") return;
+  const click = new ExtendableEvent("notificationclick");
+  Object.defineProperty(click, "notification", {value: {tag: event.data.tag, close() {}}});
+  self.dispatchEvent(click);
+});
+"""
+
+_LEGACY_PUSH_WORKER = """
+self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("push", () => {});
+"""
+
+
+def _make_site(prefix: str = "", service_worker_script: str | None = None) -> _Site:
+    app = quart.Quart(__name__)
+    app.secret_key = "browser-test-secret-key-0123456789"
+    app.config["QUART_AUTH_COOKIE_SECURE"] = False
+    quart_auth.QuartAuth(app)
+    calls: collections.Counter = collections.Counter()
+    received: dict[str, typing.Any] = {}
+    sse_continue = threading.Event()
+
+    @app.route("/")
+    async def index():
+        calls["index"] += 1
+        return "<html><body><h1 id='title'>MARK-INDEX-BODY</h1></body></html>"
+
+    @app.route("/health")
+    async def health():
+        calls["health"] += 1
+        return "MARK-HEALTH-PLAIN"
+
+    @app.route("/form", methods=["GET", "POST"])
+    async def form():
+        if quart.request.method == "GET":
+            return "<form method='post'><input id='x' name='x'><input id='y' name='y'><button id='submit'>send</button></form>"
+        calls["form_post"] += 1
+        data = await quart.request.form
+        received["form"] = dict(data)
+        return quart.redirect(quart.url_for("result", v=data["x"]), 303)
+
+    @app.route("/result")
+    async def result():
+        return f"<p id='result'>{quart.request.args['v']}</p>"
+
+    @app.route("/search")
+    async def search():
+        received["search"] = (quart.request.path, quart.request.args.get("q"))
+        return f"<p id='search'>{quart.request.args.get('q')}</p>"
+
+    @app.route("/api/json", methods=["POST"])
+    async def api_json():
+        calls["api_json"] += 1
+        data = await quart.request.get_json()
+        received["json"] = (data, quart.request.headers.get("X-Marker"))
+        return {"echo": data["value"] + "-ECHO", "header": quart.request.headers.get("X-Marker")}
+
+    @app.route("/api/count", methods=["POST"])
+    async def api_count():
+        calls["api_count"] += 1
+        return {"count": calls["api_count"]}
+
+    @app.route("/upload", methods=["GET", "POST"])
+    async def upload():
+        if quart.request.method == "GET":
+            return (
+                "<form method='post' enctype='multipart/form-data'><input type='file' id='file' name='file'>"
+                "<button id='submit'>upload</button></form>"
+            )
+        files = await quart.request.files
+        content = files["file"].read()
+        received["upload"] = (files["file"].filename, content)
+        return f"<p id='uploaded'>{len(content)}:{content.decode()[::-1]}</p>"
+
+    @app.route("/login", methods=["POST"])
+    async def login():
+        quart_auth.login_user(quart_auth.AuthUser("user-1"))
+        response = await quart.make_response(quart.redirect(quart.url_for("whoami"), 303))
+        response.headers.add("Set-Cookie", "nopath=1")
+        return response
+
+    @app.route("/whoami")
+    async def whoami():
+        user = quart_auth.current_user
+        received["whoami"] = (await user.is_authenticated, quart.request.cookies.get("nopath"))
+        return f"<p id='user'>{user.auth_id}</p>"
+
+    @app.route("/account/login")
+    async def account_login():
+        response = await quart.make_response("ok")
+        response.headers.add("Set-Cookie", "acct=1")
+        return response
+
+    @app.route("/other")
+    async def other():
+        received["other_cookie"] = quart.request.cookies.get("acct")
+        return "ok"
+
+    @app.route("/events")
+    async def events():
+        tag = quart.request.args.get("tag", "")
+
+        async def generate():
+            yield f"data: {tag}-1\n\n".encode()
+            if tag == "MARK-SSE":
+                while not sse_continue.is_set():
+                    await asyncio.sleep(0.05)
+                yield f"data: {tag}-2\n\n".encode()
+
+        response = typing.cast(quart.Response, await quart.make_response(generate(), {"Content-Type": "text/event-stream"}))
+        response.timeout = None
+        return response
+
+    @app.route("/shared-worker.js")
+    async def shared_worker():
+        return quart.Response(_SHARED_WORKER, content_type="text/javascript")
+
+    @app.route("/legacy-push-worker.js")
+    async def legacy_push_worker():
+        return quart.Response(_LEGACY_PUSH_WORKER, content_type="text/javascript")
+
+    raw_app = app.asgi_app
+    transport = pytilpack.quart.EncryptedTransport(app, exclude_paths=_EXCLUDE, service_worker_script=service_worker_script)
+    app.asgi_app = transport  # type: ignore[method-assign]
+    if prefix:
+        app.asgi_app = pytilpack.quart.ProxyFix(app)  # type: ignore[method-assign]
+    recorder = _Recorder(prefix)
+    site = _Site(app, transport, recorder, raw_app, calls, received, sse_continue)
+    recorder.target = app.asgi_app
+    app.asgi_app = recorder  # type: ignore[method-assign]
+    return site
+
+
+@contextlib.asynccontextmanager
+async def _serve(site: _Site, prefix: str = ""):
+    async with pytilpack.quart.run(site.app, host="localhost", port=0) as port:
+        site.base_url = f"http://localhost:{port}{prefix}"
+        yield site
+
+
+@contextlib.asynccontextmanager
+async def _browser(channel: str | None = None, **context_options):
+    async with playwright_api.async_playwright() as playwright:
+        browser = await (playwright.chromium.launch(channel=channel) if channel else playwright.chromium.launch())
+        try:
+            context = await browser.new_context(**context_options)
+            yield context
+        finally:
+            await browser.close()
+
+
+async def _open_established(context, site: _Site, path: str = "/"):
+    page = await context.new_page()
+    await page.goto(site.base_url + path)
+    await page.wait_for_function("navigator.serviceWorker && navigator.serviceWorker.controller !== null")
+    await page.wait_for_selector("#title")
+    return page
+
+
+@pytest.mark.asyncio
+async def test_operations_are_encrypted() -> None:
+    site = _make_site()
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        assert site.calls["index"] == 1
+        assert await page.text_content("#title") == "MARK-INDEX-BODY"
+
+        await page.goto(site.base_url + "/form")
+        await page.fill("#x", "MARK-FORM-X")
+        await page.fill("#y", "MARK-FORM-Y")
+        await page.click("#submit")
+        await page.wait_for_selector("#result")
+        assert await page.text_content("#result") == "MARK-FORM-X"
+        assert page.url == site.base_url + "/result?v=MARK-FORM-X"
+        assert site.received["form"] == {"x": "MARK-FORM-X", "y": "MARK-FORM-Y"}
+        assert site.calls["form_post"] == 1
+
+        await page.goto(site.base_url + "/search?q=MARK-QUERY")
+        assert await page.text_content("#search") == "MARK-QUERY"
+        assert site.received["search"] == ("/search", "MARK-QUERY")
+
+        result = await page.evaluate(
+            """fetch("/api/json", {method: "POST", headers: {"content-type": "application/json", "x-marker": "MARK-HEADER"},
+                body: JSON.stringify({value: "MARK-JSON"})}).then((r) => r.json())"""
+        )
+        assert result == {"echo": "MARK-JSON-ECHO", "header": "MARK-HEADER"}
+        assert site.received["json"] == ({"value": "MARK-JSON"}, "MARK-HEADER")
+
+        await page.goto(site.base_url + "/upload")
+        await page.set_input_files(
+            "#file", {"name": "MARK-FILENAME.txt", "mimeType": "text/plain", "buffer": b"MARK-FILE-CONTENT"}
+        )
+        await page.click("#submit")
+        await page.wait_for_selector("#uploaded")
+        assert await page.text_content("#uploaded") == "17:TNETNOC-ELIF-KRAM"
+        assert site.received["upload"] == ("MARK-FILENAME.txt", b"MARK-FILE-CONTENT")
+
+        await page.evaluate(
+            """window.sse = []; window.source = new EventSource("/events?tag=MARK-SSE");
+            window.source.onmessage = (m) => window.sse.push(m.data); null;"""
+        )
+        await page.wait_for_function("window.sse.length === 1")
+        site.sse_continue.set()
+        await page.wait_for_function("window.sse.length === 2")
+        assert await page.evaluate("window.sse") == ["MARK-SSE-1", "MARK-SSE-2"]
+        await page.evaluate("window.source.close()")
+
+        site.recorder.assert_hidden(
+            "MARK-INDEX-BODY",
+            "MARK-FORM-X",
+            "MARK-FORM-Y",
+            "MARK-QUERY",
+            "MARK-HEADER",
+            "MARK-JSON",
+            "MARK-FILENAME",
+            "MARK-FILE-CONTENT",
+            "TNETNOC-ELIF-KRAM",
+            "MARK-SSE",
+            "/form",
+            "/search",
+            "/api/json",
+            "/upload",
+            "/events",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["", "/app"])
+async def test_cookie_login(prefix: str) -> None:
+    site = _make_site(prefix=prefix)
+    async with _serve(site, prefix), _browser() as context:
+        page = await _open_established(context, site, "/")
+        await page.evaluate(
+            """document.body.innerHTML = '<form method="post" action="login"><button id="login">login</button></form>'"""
+        )
+        await page.click("#login")
+        await page.wait_for_selector("#user")
+        assert await page.text_content("#user") == "user-1"
+        assert page.url == site.base_url + "/whoami"
+        assert site.received["whoami"] == (True, "1")
+        cookies = {cookie["name"]: cookie for cookie in await context.cookies()}
+        assert cookies["QUART_AUTH"]["path"] == (prefix or "/")
+        assert cookies["nopath"]["path"] == (prefix or "/")
+        site.recorder.assert_hidden("user-1", "/whoami", "/login")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["", "/app"])
+async def test_excluded_path_bypasses_service_worker(prefix: str) -> None:
+    site = _make_site(prefix=prefix)
+    async with _serve(site, prefix), _browser() as context:
+        page = await _open_established(context, site, "/")
+        posts_before = len(site.recorder.transport_posts())
+        assert await page.evaluate("fetch('health').then((r) => r.text())") == "MARK-HEALTH-PLAIN"
+        await page.goto(site.base_url + "/health")
+        assert "MARK-HEALTH-PLAIN" in await page.content()
+        assert site.calls["health"] == 2
+        assert len(site.recorder.transport_posts()) == posts_before
+        plain = [e for e in site.recorder.exchanges if e.method == "GET" and e.path == prefix + "/health"]
+        assert len(plain) == 2
+        assert all(b"MARK-HEALTH-PLAIN" in bytes(e.response_body) for e in plain)
+
+        page = await _open_established(context, site, "/")
+        assert await page.evaluate("fetch('api/count', {method: 'POST'}).then((r) => r.json()).then((j) => j.count)") == 1
+        assert len(site.recorder.transport_posts()) > posts_before
+        assert not any(e.path == prefix + "/api/count" for e in site.recorder.exchanges)
+
+
+def _add_referer_routes(site: _Site) -> None:
+    app = site.app
+
+    @app.route("/ref/<name>")
+    async def ref_page(name: str):
+        return (
+            f"<html><body><h1 id='title'>{name}</h1><img src='image'><img src='/outside.png'>"
+            "<a id='go' href='target'>go</a></body></html>"
+        )
+
+    @app.route("/ref/image")
+    async def ref_image():
+        site.received.setdefault("referer", {})["image"] = quart.request.headers.get("Referer")
+        return "image"
+
+    @app.route("/ref/api")
+    async def ref_api():
+        site.received.setdefault("referer", {})["fetch"] = quart.request.headers.get("Referer")
+        return "api"
+
+    @app.route("/ref/target")
+    async def ref_target():
+        site.received.setdefault("referer", {})["navigate"] = quart.request.headers.get("Referer")
+        return "<p id='target'>target</p>"
+
+
+async def _visit_referer_page(page, site: _Site) -> dict[str, str | None]:
+    site.received.pop("referer", None)
+    await page.goto(site.base_url + "/ref/MARKREFPATH?q=MARKREFQUERY")
+    await page.wait_for_selector("#title")
+    await page.evaluate("fetch('api').then((r) => r.text())")
+    await page.click("#go")
+    await page.wait_for_selector("#target")
+    await page.wait_for_timeout(1000)
+    return dict(site.received["referer"])
+
+
+@pytest.mark.asyncio
+async def test_referer_hidden_outside_scope_and_preserved_inside() -> None:
+    site = _make_site(prefix="/app")
+    _add_referer_routes(site)
+    async with _serve(site, "/app"):
+        async with _browser(channel="chromium") as context:
+            page = await _open_established(context, site)
+            encrypted = await _visit_referer_page(page, site)
+            outside = [e for e in site.recorder.exchanges if not e.path.startswith("/app/")]
+            assert {e.path for e in outside} >= {"/favicon.ico", "/outside.png"}
+            site.recorder.assert_hidden("MARKREFPATH", "MARKREFQUERY")
+
+        recorder = site.app.asgi_app
+        site.app.asgi_app = site.raw_app  # type: ignore[method-assign]
+        site.recorder.target = pytilpack.quart.ProxyFix(site.app)
+        site.app.asgi_app = recorder  # type: ignore[method-assign]
+        async with _browser(channel="chromium") as context:
+            page = await context.new_page()
+            plain = await _visit_referer_page(page, site)
+
+    expected_page = site.base_url + "/ref/MARKREFPATH?q=MARKREFQUERY"
+    assert plain == {"image": expected_page, "fetch": expected_page, "navigate": expected_page}
+    assert encrypted == plain
+
+
+@pytest.mark.asyncio
+async def test_narrow_cookie_path(caplog: pytest.LogCaptureFixture) -> None:
+    site = _make_site()
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        with caplog.at_level(logging.WARNING, logger="pytilpack._encrypted_transport.middleware"):
+            await page.evaluate("fetch('/account/login').then((r) => r.text())")
+        cookies = {cookie["name"]: cookie for cookie in await context.cookies()}
+        assert cookies["acct"]["path"] == "/account"
+        assert any("'acct'" in record.getMessage() for record in caplog.records)
+        await page.evaluate("fetch('/other').then((r) => r.text())")
+        assert site.received["other_cookie"] is None
+        for exchange in site.recorder.exchanges[-2:]:
+            assert all(b"acct=" not in value for name, value in exchange.request_headers if name == b"cookie")
+
+
+@pytest.mark.asyncio
+async def test_first_access_and_disabled_service_worker() -> None:
+    site = _make_site()
+    async with _serve(site), _browser(service_workers="block") as context:
+        page = await context.new_page()
+        await page.goto(site.base_url + "/")
+        await page.wait_for_function(
+            "document.getElementById('pytilpack-transport-message').textContent.includes('Service Worker')"
+        )
+        status = await page.evaluate("fetch('/api/count', {method: 'POST'}).then((r) => r.status)")
+        assert status == 403
+        assert site.calls == collections.Counter()
+        assert b"MARK-INDEX-BODY" not in site.recorder.dump()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["404", "503", "truncate"])
+async def test_no_automatic_resend_on_failure(fault: str) -> None:
+    site = _make_site()
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        posts_before = len(site.recorder.transport_posts())
+        site.recorder.fault = fault
+        error = await page.evaluate(
+            "fetch('/api/count', {method: 'POST'}).then((r) => r.text()).then(() => null, (e) => String(e))"
+        )
+        assert error is not None
+        assert site.calls["api_count"] == (1 if fault == "truncate" else 0)
+        assert len(site.recorder.transport_posts()) == posts_before + 1
+        assert all(exchange.path != "/api/count" for exchange in site.recorder.exchanges)
+
+        await page.goto(site.base_url + "/")
+        await page.wait_for_selector("#pytilpack-transport-reload")
+        assert "MARK-INDEX-BODY" not in await page.content()
+
+
+@pytest.mark.asyncio
+async def test_resend_after_key_change_and_version_mismatch() -> None:
+    site = _make_site()
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        count = "fetch('/api/count', {method: 'POST'}).then((r) => r.json())"
+
+        site.app.secret_key = "changed-secret-key-0123456789"
+        posts_before = len(site.recorder.transport_posts())
+        assert await page.evaluate(count) == {"count": 1}
+        assert len(site.recorder.transport_posts()) == posts_before + 2
+
+        site.transport.protocol_version = "2"
+        posts_before = len(site.recorder.transport_posts())
+        assert await page.evaluate(count) == {"count": 2}
+        assert len(site.recorder.transport_posts()) == posts_before + 2
+        assert site.calls["api_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_uninstall_and_removal() -> None:
+    site = _make_site()
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        site.transport.uninstall = True
+        await page.goto(site.base_url + "/")
+        await page.wait_for_function("navigator.serviceWorker.getRegistrations().then((r) => r.length === 0)")
+        await page.wait_for_function("navigator.serviceWorker.controller === null")
+        count = len(site.recorder.exchanges)
+        await page.goto(site.base_url + "/search?q=plain")
+        assert await page.text_content("#search") == "plain"
+        assert [e.path for e in site.recorder.exchanges[count:]] == ["/search"]
+
+    site = _make_site()
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        site.use_middleware(False)
+        await page.goto(site.base_url + "/search?q=after")
+        await page.wait_for_selector("#pytilpack-transport-reload")
+        await page.click("#pytilpack-transport-reload")
+        await page.wait_for_selector("#search")
+        assert await page.text_content("#search") == "after"
+
+
+@pytest.mark.asyncio
+async def test_shared_worker_requests() -> None:
+    site = _make_site()
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        result = await page.evaluate(
+            """new Promise((resolve) => {
+                const worker = new SharedWorker("/shared-worker.js");
+                worker.port.onmessage = (event) => resolve(event.data);
+                worker.port.start();
+            })"""
+        )
+        assert result == {"json": {"echo": "MARK-SW-FETCH-ECHO", "header": "MARK-SW-HEADER"}, "event": "MARK-SW-ES-1"}
+        site.recorder.assert_hidden("MARK-SW-FETCH", "MARK-SW-HEADER", "MARK-SW-ES", "/shared-worker.js")
+
+
+async def _registrations(context, page) -> list[dict]:
+    session = await context.new_cdp_session(page)
+    found: dict[str, dict] = {}
+    session.on(
+        "ServiceWorker.workerRegistrationUpdated",
+        lambda event: found.update({r["registrationId"]: r for r in event["registrations"] if not r["isDeleted"]}),
+    )
+    versions: list[dict] = []
+    session.on("ServiceWorker.workerVersionUpdated", lambda event: versions.extend(event["versions"]))
+    await session.send("ServiceWorker.enable")
+    await asyncio.sleep(0.5)
+    for registration in found.values():
+        registration["scripts"] = {
+            v["scriptURL"]
+            for v in versions
+            if v["registrationId"] == registration["registrationId"] and v["status"] == "activated"
+        }
+    registration_list = list(found.values())
+    for registration in registration_list:
+        registration["session"] = session
+    return registration_list
+
+
+async def _deliver_push(context, page, origin: str, text: str) -> None:
+    registrations = await _registrations(context, page)
+    assert len(registrations) == 1
+    session = registrations[0]["session"]
+    await page.evaluate(
+        "window.messages = []; navigator.serviceWorker.onmessage = (event) => window.messages.push(event.data); null;"
+    )
+    await session.send(
+        "ServiceWorker.deliverPushMessage",
+        {"origin": origin, "registrationId": registrations[0]["registrationId"], "data": text},
+    )
+    await page.wait_for_function("window.messages.length > 0")
+    assert await page.evaluate("window.messages") == [{"kind": "push", "text": text, "shown": "ok"}]
+
+
+async def _dispatch_notificationclick(page) -> None:
+    await page.evaluate(
+        "window.messages = [];"
+        " navigator.serviceWorker.controller.postMessage({type: 'test-dispatch-notificationclick', tag: 'app'}); null;"
+    )
+    await page.wait_for_function("window.messages.length > 0")
+    assert await page.evaluate("window.messages") == [{"kind": "notificationclick", "tag": "app"}]
+
+
+@pytest.mark.asyncio
+async def test_push_with_prefix_initial_registration() -> None:
+    site = _make_site(prefix="/app", service_worker_script=_PUSH_SCRIPT)
+    async with _serve(site, "/app"), _browser(channel="chromium", permissions=["notifications"]) as context:
+        page = await _open_established(context, site)
+        registrations = await _registrations(context, page)
+        assert [r["scopeURL"] for r in registrations] == [site.base_url + "/"]
+        assert await page.evaluate("navigator.serviceWorker.controller.scriptURL") == site.base_url + "/__transport/sw.js"
+        origin = site.base_url.removesuffix("/app")
+        await _deliver_push(context, page, origin, "hello")
+        await _dispatch_notificationclick(page)
+
+
+@pytest.mark.asyncio
+async def test_push_after_replacing_existing_registration() -> None:
+    site = _make_site(service_worker_script=_PUSH_SCRIPT)
+    site.use_middleware(False)
+    async with _serve(site), _browser(channel="chromium", permissions=["notifications"]) as context:
+        page = await context.new_page()
+        await page.goto(site.base_url + "/")
+        await page.evaluate(
+            "navigator.serviceWorker.register('/legacy-push-worker.js').then(() => navigator.serviceWorker.ready)"
+        )
+        await page.wait_for_function("navigator.serviceWorker.controller !== null")
+        before = await _registrations(context, page)
+        assert len(before) == 1
+
+        site.use_middleware(True)
+        await page.goto(site.base_url + "/")
+        await page.wait_for_selector("#title")
+        await page.wait_for_function("navigator.serviceWorker.controller.scriptURL.endsWith('/__transport/sw.js')")
+        after = await _registrations(context, page)
+        assert [r["registrationId"] for r in after] == [before[0]["registrationId"]]
+        await _deliver_push(context, page, site.base_url, "replaced")
+        await _dispatch_notificationclick(page)

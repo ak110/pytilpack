@@ -107,6 +107,7 @@ tqdm = [
     "tqdm>=4.0",
 ]
 quart = [
+    "cryptography>=46.0.6",
     "defusedxml>=0.7",
     "html5lib",
     "hypercorn>=0.18.0",
@@ -141,6 +142,7 @@ dev = [
     "mkdocs-llmstxt>=0.2",
     "mkdocs-material>=9.6",
     "mkdocs>=1.6",
+    "playwright>=1.65.3",
     "pyfltr[python]>=3.34.0",
     "pylint-pydantic>=0.4.1",
     "pyright[nodejs]>=1.1.403",

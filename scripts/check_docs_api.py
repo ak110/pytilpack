@@ -139,7 +139,7 @@ def _get_public_modules(root: pathlib.Path) -> set[str]:
             continue
         modules.add(name)
     for d in sorted(pkg.iterdir()):
-        if d.is_dir() and (d / "__init__.py").exists() and d.name not in ("__pycache__", "cli"):
+        if d.is_dir() and (d / "__init__.py").exists() and d.name != "cli" and not d.name.startswith("_"):
             modules.add(d.name)
     return modules
 

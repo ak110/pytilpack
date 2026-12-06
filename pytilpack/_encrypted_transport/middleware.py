@@ -1,0 +1,438 @@
+__lazy_modules__ = [
+    "base64",
+    "collections.abc",
+    "hashlib",
+    "hmac",
+    "importlib.resources",
+    "json",
+    "logging",
+    "os",
+    "pathlib",
+    "pytilpack._encrypted_transport",
+    "typing",
+    "urllib.parse",
+]
+
+import base64
+import collections.abc
+import hashlib
+import hmac
+import importlib.resources
+import json
+import logging
+import os
+import pathlib
+import typing
+import urllib.parse
+
+from pytilpack._encrypted_transport import bhttp, chunked, hpke
+
+logger = logging.getLogger(__name__)
+
+Scope = typing.Any
+Message = typing.Any
+Receive = typing.Any
+Send = typing.Any
+ASGIApp = collections.abc.Callable[..., collections.abc.Awaitable[None]]
+
+PROTOCOL_VERSION = "1"
+
+TRANSPORT_PATH = "/__transport"
+
+VERSION_HEADER = b"x-transport-version"
+REJECT_HEADER = b"x-transport-reject"
+REQUEST_CONTENT_TYPE = b"message/ohttp-chunked-req"
+RESPONSE_CONTENT_TYPE = b"message/ohttp-chunked-res"
+
+_KEY_DERIVATION_LABEL = b"pytilpack encrypted transport key v1"
+_SUITE = hpke.P256_SHA256_AES128GCM
+
+_OUTER_ONLY_HEADERS = frozenset(
+    {
+        b"content-type",
+        b"content-length",
+        b"transfer-encoding",
+        b"accept-encoding",
+        b"connection",
+        b"keep-alive",
+        VERSION_HEADER,
+        b"origin",
+        b"referer",
+        b"sec-fetch-site",
+        b"sec-fetch-mode",
+        b"sec-fetch-dest",
+        b"sec-fetch-user",
+    }
+)
+_INNER_IGNORED_HEADERS = frozenset(
+    {b"cookie", b"host", b"content-length", b"transfer-encoding", b"accept-encoding", b"connection", b"keep-alive"}
+)
+_RESPONSE_HOP_HEADERS = frozenset({b"content-length", b"transfer-encoding", b"connection", b"keep-alive"})
+
+
+class _KeyPair(typing.NamedTuple):
+    key_id: int
+    private_key: hpke.PrivateKey
+    public_key: bytes
+
+
+def derive_key_pair(secret: str | bytes) -> _KeyPair:
+    secret_bytes = secret.encode("utf-8") if isinstance(secret, str) else secret
+    ikm = hmac.new(secret_bytes, _KEY_DERIVATION_LABEL, hashlib.sha256).digest()
+    private_key = hpke.derive_key_pair(_SUITE, ikm)
+    public_key = hpke.serialize_public(_SUITE, private_key)
+    return _KeyPair(key_id=hashlib.sha256(public_key).digest()[0], private_key=private_key, public_key=public_key)
+
+
+def default_cookie_path(request_path: str) -> str:
+    if not request_path.startswith("/") or request_path.count("/") <= 1:
+        return "/"
+    return request_path[: request_path.rindex("/")]
+
+
+def cookie_path_matches(cookie_path: str, request_path: str) -> bool:
+    if request_path == cookie_path:
+        return True
+    if not request_path.startswith(cookie_path):
+        return False
+    return cookie_path.endswith("/") or request_path[len(cookie_path)] == "/"
+
+
+def _cookie_path_attribute(set_cookie: str) -> str | None:
+    for attribute in set_cookie.split(";")[1:]:
+        name, _, value = attribute.strip().partition("=")
+        if name.strip().lower() == "path":
+            value = value.strip()
+            return value if value.startswith("/") else None
+    return None
+
+
+def _static_text(name: str) -> str:
+    return importlib.resources.files("pytilpack._encrypted_transport").joinpath("static", name).read_text(encoding="utf-8")
+
+
+def _js_string(value: typing.Any) -> str:
+    return json.dumps(value).replace("<", "\\u003c")
+
+
+class EncryptedTransportMiddleware:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        get_secret: collections.abc.Callable[[], str | bytes | None],
+        exclude_paths: collections.abc.Iterable[str] = (),
+        service_worker_script: str | None = None,
+        service_worker_script_file: str | os.PathLike[str] | None = None,
+        uninstall: bool = False,
+        get_max_body_size: collections.abc.Callable[[], int | None] | None = None,
+    ) -> None:
+        if service_worker_script is not None and service_worker_script_file is not None:
+            raise ValueError("service_worker_scriptとservice_worker_script_fileはどちらか一方だけを指定する")
+        self.app = app
+        self.get_secret = get_secret
+        self.exclude_paths = tuple(exclude_paths)
+        for path in self.exclude_paths:
+            if not path.startswith("/"):
+                raise ValueError(f"exclude_pathsは/で始まるパスで指定する: {path!r}")
+        self.service_worker_script = service_worker_script
+        self.service_worker_script_file = (
+            pathlib.Path(service_worker_script_file) if service_worker_script_file is not None else None
+        )
+        self.uninstall = uninstall
+        self.get_max_body_size = get_max_body_size
+        self.protocol_version = PROTOCOL_VERSION
+        self._keys: tuple[bytes, _KeyPair] | None = None
+
+    def key_pair(self) -> _KeyPair:
+        secret = self.get_secret()
+        if not secret:
+            raise RuntimeError(
+                "暗号化の鍵を導くsecret_keyが設定されていません。"
+                "アプリのsecret_key（Quartでは app.secret_key）へ全ワーカーで同じ十分に長い乱数を設定する"
+            )
+        secret_bytes = secret.encode("utf-8") if isinstance(secret, str) else secret
+        if self._keys is None or self._keys[0] != secret_bytes:
+            self._keys = (secret_bytes, derive_key_pair(secret_bytes))
+        return self._keys[1]
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        root = scope.get("root_path", "") or ""
+        path: str = scope["path"]
+        base = root + TRANSPORT_PATH
+        if not self._is_excluded(path, root):
+            self.key_pair()
+        if path == base:
+            await self._handle_transport(scope, receive, send, root)
+            return
+        if path == base + "/sw.js":
+            await self._send_text(
+                send, 200, self._service_worker(root), "text/javascript", [(b"service-worker-allowed", (root + "/").encode())]
+            )
+            return
+        if path == base + "/config":
+            await self._send_config(send)
+            return
+        if self.uninstall or self._is_excluded(path, root):
+            await self.app(scope, receive, send)
+            return
+        await _drain(receive)
+        if _is_navigation(scope):
+            await self._send_text(send, 200, self._bootstrap_page(root), "text/html; charset=utf-8")
+        else:
+            await self._send_text(
+                send, 403, "This resource is available only through the encrypted transport.\n", "text/plain; charset=utf-8"
+            )
+
+    def _is_excluded(self, path: str, root: str) -> bool:
+        if root and path.startswith(root):
+            path = path[len(root) :]
+        return any(cookie_path_matches(excluded, path) for excluded in self.exclude_paths)
+
+    def _service_worker(self, root: str) -> str:
+        if self.uninstall:
+            return _static_text("uninstall-sw.js")
+        script = _static_text("sw.js")
+        replacements = {
+            "__PYTILPACK_TRANSPORT_VERSION__": _js_string(self.protocol_version),
+            "__PYTILPACK_TRANSPORT_BASE__": _js_string(root + TRANSPORT_PATH),
+            "__PYTILPACK_TRANSPORT_SCOPE__": _js_string(root + "/"),
+            "__PYTILPACK_TRANSPORT_EXCLUDE__": _js_string([root + path for path in self.exclude_paths]),
+        }
+        for name, value in replacements.items():
+            script = script.replace(name, value)
+        app_script = self.service_worker_script
+        if self.service_worker_script_file is not None:
+            app_script = self.service_worker_script_file.read_text(encoding="utf-8")
+        if app_script:
+            script += "\n// ---- application script ----\n" + app_script + "\n"
+        return script
+
+    def _bootstrap_page(self, root: str) -> str:
+        page = _static_text("bootstrap.html")
+        page = page.replace("__PYTILPACK_TRANSPORT_SW__", _js_string(root + TRANSPORT_PATH + "/sw.js"))
+        return page.replace("__PYTILPACK_TRANSPORT_SCOPE__", _js_string(root + "/"))
+
+    async def _send_config(self, send: Send) -> None:
+        key_pair = self.key_pair()
+        config = {
+            "version": self.protocol_version,
+            "key_id": key_pair.key_id,
+            "kem_id": _SUITE.kem_id,
+            "kdf_id": _SUITE.kdf_id,
+            "aead_id": _SUITE.aead_id,
+            "public_key": base64.urlsafe_b64encode(key_pair.public_key).rstrip(b"=").decode("ascii"),
+        }
+        await self._send_text(send, 200, json.dumps(config), "application/json")
+
+    async def _send_text(
+        self,
+        send: Send,
+        status: int,
+        text: str,
+        content_type: str,
+        extra_headers: list[tuple[bytes, bytes]] | None = None,
+    ) -> None:
+        body = text.encode("utf-8")
+        headers = [
+            (b"content-type", content_type.encode("ascii")),
+            (b"content-length", str(len(body)).encode("ascii")),
+            (b"cache-control", b"no-store"),
+            *(extra_headers or []),
+        ]
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+
+    async def _reject(self, send: Send, reason: str) -> None:
+        await self._send_text(
+            send, 400, f"rejected: {reason}\n", "text/plain; charset=utf-8", [(REJECT_HEADER, reason.encode("ascii"))]
+        )
+
+    async def _handle_transport(self, scope: Scope, receive: Receive, send: Send, root: str) -> None:
+        if scope["method"] != "POST":
+            await _drain(receive)
+            await self._send_text(send, 405, "method not allowed\n", "text/plain; charset=utf-8", [(b"allow", b"POST")])
+            return
+        headers = dict(scope["headers"])
+        if headers.get(VERSION_HEADER, b"").decode("latin-1") != self.protocol_version:
+            await _drain(receive)
+            await self._reject(send, "version")
+            return
+        key_pair = self.key_pair()
+        decapsulator = chunked.RequestDecapsulator({key_pair.key_id: (_SUITE, key_pair.private_key)})
+        max_body_size = self.get_max_body_size() if self.get_max_body_size is not None else None
+        received = 0
+        plaintext = bytearray()
+        failed = False
+        disconnected = False
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                disconnected = True
+                break
+            data = message.get("body", b"")
+            received += len(data)
+            if max_body_size is not None and received > max_body_size:
+                if message.get("more_body", False):
+                    await _drain(receive)
+                await self._send_text(send, 413, "request too large\n", "text/plain; charset=utf-8")
+                return
+            if not failed:
+                try:
+                    for chunk in decapsulator.feed(data):
+                        plaintext += chunk
+                except chunked.FormatError:
+                    failed = True
+            if not message.get("more_body", False):
+                break
+        if disconnected:
+            return
+        if not failed:
+            try:
+                plaintext += decapsulator.finish()
+            except chunked.FormatError:
+                failed = True
+        if failed:
+            await self._reject(send, "key")
+            return
+        try:
+            inner = bhttp.decode_request(bytes(plaintext))
+        except chunked.FormatError:
+            await self._send_text(send, 400, "malformed request\n", "text/plain; charset=utf-8")
+            return
+        inner_scope = _inner_scope(scope, inner, root)
+        if inner_scope is None:
+            await self._send_text(send, 400, "invalid request target\n", "text/plain; charset=utf-8")
+            return
+        await self._run_inner(inner_scope, inner.content, receive, send, decapsulator, root)
+
+    async def _run_inner(
+        self,
+        inner_scope: Scope,
+        body: bytes,
+        receive: Receive,
+        send: Send,
+        decapsulator: chunked.RequestDecapsulator,
+        root: str,
+    ) -> None:
+        encapsulator = decapsulator.response_encapsulator()
+        body_sent = False
+        started = False
+        finished = False
+        transport_path = root + TRANSPORT_PATH
+        request_path: str = inner_scope["path"]
+
+        async def inner_receive() -> Message:
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        async def inner_send(message: Message) -> None:
+            nonlocal started, finished
+            if finished:
+                return
+            if message["type"] == "http.response.start":
+                outer_headers: list[tuple[bytes, bytes]] = [
+                    (b"content-type", RESPONSE_CONTENT_TYPE),
+                    (b"cache-control", b"no-store"),
+                ]
+                inner_headers: list[tuple[bytes, bytes]] = []
+                for name, value in message.get("headers", []):
+                    lower = bytes(name).lower()
+                    if lower == b"set-cookie":
+                        outer_headers.append((b"set-cookie", _fix_cookie(bytes(value), request_path, transport_path)))
+                    elif lower not in _RESPONSE_HOP_HEADERS:
+                        inner_headers.append((lower, bytes(value)))
+                await send({"type": "http.response.start", "status": 200, "headers": outer_headers})
+                head = bhttp.encode_response_head(int(message["status"]), inner_headers)
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": encapsulator.start() + encapsulator.seal_chunk(head),
+                        "more_body": True,
+                    }
+                )
+                started = True
+            elif message["type"] == "http.response.body":
+                if not started:
+                    return
+                data = bhttp.encode_content_chunk(bytes(message.get("body", b"")))
+                if message.get("more_body", False):
+                    if data:
+                        await send({"type": "http.response.body", "body": encapsulator.seal_chunk(data), "more_body": True})
+                else:
+                    final = encapsulator.seal_final(data + bhttp.encode_response_end())
+                    await send({"type": "http.response.body", "body": final, "more_body": False})
+                    finished = True
+
+        await self.app(inner_scope, inner_receive, inner_send)
+        if started and not finished:
+            await send(
+                {"type": "http.response.body", "body": encapsulator.seal_final(bhttp.encode_response_end()), "more_body": False}
+            )
+
+
+async def _drain(receive: Receive) -> None:
+    while True:
+        message = await receive()
+        if message["type"] == "http.disconnect" or not message.get("more_body", False):
+            return
+
+
+def _is_navigation(scope: Scope) -> bool:
+    headers = {name.lower(): value for name, value in scope["headers"]}
+    mode = headers.get(b"sec-fetch-mode")
+    if mode is not None:
+        return mode == b"navigate"
+    return scope["method"] == "GET" and b"text/html" in headers.get(b"accept", b"")
+
+
+def _inner_scope(scope: Scope, inner: bhttp.Request, root: str) -> Scope | None:
+    target = inner.path.decode("latin-1")
+    if not target.startswith("/"):
+        return None
+    raw_path, _, query = target.partition("?")
+    path = urllib.parse.unquote(raw_path)
+    if root and not (path == root or path.startswith(root + "/")):
+        return None
+    inner_names = {name.lower() for name, _ in inner.headers} - _INNER_IGNORED_HEADERS
+    headers = [
+        (name, value)
+        for name, value in scope["headers"]
+        if name.lower() not in _OUTER_ONLY_HEADERS and name.lower() not in inner_names
+    ]
+    headers += [(name.lower(), value) for name, value in inner.headers if name.lower() not in _INNER_IGNORED_HEADERS]
+    method = inner.method.decode("ascii").upper()
+    if inner.content or method not in ("GET", "HEAD", "OPTIONS", "DELETE"):
+        headers.append((b"content-length", str(len(inner.content)).encode("ascii")))
+    inner_scope = dict(scope)
+    inner_scope.update(
+        {
+            "method": method,
+            "path": path,
+            "raw_path": raw_path.encode("latin-1"),
+            "query_string": query.encode("latin-1"),
+            "headers": headers,
+        }
+    )
+    return inner_scope
+
+
+def _fix_cookie(value: bytes, request_path: str, transport_path: str) -> bytes:
+    text = value.decode("latin-1")
+    cookie_path = _cookie_path_attribute(text)
+    if cookie_path is None:
+        cookie_path = default_cookie_path(request_path)
+        text = f"{text}; Path={cookie_path}"
+    if not cookie_path_matches(cookie_path, transport_path):
+        name = text.split("=", 1)[0].strip()
+        logger.warning(
+            f"Cookie {name!r} のPath={cookie_path!r}は受付パス {transport_path!r} を含まないため、以後の要求で送られない。"
+            "CookieのPathをURLの前置き（無ければ/）にする"
+        )
+    return text.encode("latin-1")
