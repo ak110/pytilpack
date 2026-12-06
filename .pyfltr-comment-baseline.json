@@ -35,9 +35,6 @@
     "arid: disable": 1,
     "arid: enable": 1
   },
-  "pytilpack/flask/misc.py": {
-    "secretsはUnix専用fcntlを使うため、この機能を呼ぶ場合だけ読み込む。": 1
-  },
   "pytilpack/htmlrag.py": {
     "clean_htmlはHtmlRAGのtoolkitから切り出して独自に拡張したもの。": 1,
     "https://github.com/plageon/HtmlRAG/blob/main/toolkit/LICENSE": 1,
