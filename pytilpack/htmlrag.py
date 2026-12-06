@@ -2,16 +2,19 @@
 # https://github.com/plageon/HtmlRAG/blob/main/toolkit/LICENSE
 # https://github.com/plageon/HtmlRAG/blob/main/toolkit/htmlrag/html_utils.py
 
-__lazy_modules__ = ["bs4", "httpx", "importlib.metadata", "pytilpack.functools", "re", "warnings"]
+__lazy_modules__ = ["bs4", "httpx", "importlib.metadata", "logging", "pytilpack._htmlrag_sites", "re", "warnings"]
 
 import importlib.metadata
+import logging
 import re
 import warnings
 
 import bs4
 import httpx
 
-import pytilpack.functools
+import pytilpack._htmlrag_sites as _sites
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_ACCEPT = "text/markdown,text/plain;q=0.9,text/html,application/xhtml+xml,application/xml;q=0.8,*/*;q=0.7"
 
@@ -26,6 +29,15 @@ def fetch_url(
     if user_agent is None:
         user_agent = get_default_user_agent()
 
+    if not raw and accept == DEFAULT_ACCEPT:
+        try:
+            result = _sites.fetch(url, user_agent=user_agent, verify=not no_verify, clean_html=_clean_fetched_html)
+        except Exception as e:
+            logger.warning("URL %s の専用の取得に失敗したため、通常の取得に戻る: %s: %s", url, type(e).__name__, e)
+            result = None
+        if result is not None:
+            return result
+
     try:
         r = _get(url, headers={"Accept": accept, "User-Agent": user_agent}, verify=not no_verify)
     except httpx.HTTPStatusError as e:
@@ -34,19 +46,12 @@ def fetch_url(
     return _process_fetched_response(url, r.status_code, r.headers.get("Content-Type"), r.text, raw=raw)
 
 
-_RETRY_STATUS_CODES = (408, 429, 500, 502, 503, 504, 529)
-
-
-@pytilpack.functools.retry(
-    includes=(httpx.TransportError, httpx.HTTPStatusError),
-    excludes=(httpx.UnsupportedProtocol,),
-    retry_status_codes=_RETRY_STATUS_CODES,
-)
 def _get(url: str, headers: dict[str, str], verify: bool) -> httpx.Response:
-    r = httpx.get(url, headers=headers, verify=verify, follow_redirects=True)
-    if r.status_code in _RETRY_STATUS_CODES:
-        r.raise_for_status()
-    return r
+    return _sites.request("GET", url, headers=headers, verify=verify)
+
+
+def _clean_fetched_html(html: str) -> str:
+    return clean_html(html, aggressive=True, keep_title=True, keep_href=True)
 
 
 def _process_fetched_response(url: str, status_code: int, content_type: str | None, text: str, raw: bool = False) -> str:
@@ -58,8 +63,8 @@ def _process_fetched_response(url: str, status_code: int, content_type: str | No
     if content_type is None:
         content_type = "text/html"
     if "html" in content_type:
-        return text if raw else clean_html(text, aggressive=True, keep_title=True, keep_href=True)
-    if content_type.startswith("text/") or "application/xml" in content_type or "application/json" in content_type:
+        return text if raw else _clean_fetched_html(text)
+    if _sites.is_text_content_type(content_type):
         return text
 
     raise RuntimeError(

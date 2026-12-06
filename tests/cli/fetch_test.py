@@ -3,7 +3,9 @@ import pathlib
 import flask
 import pytest
 
+import pytilpack._htmlrag_sites as htmlrag_sites
 import pytilpack.flask
+import pytilpack.htmlrag
 from pytilpack.cli.main import main
 
 _HTML = "<html><body><header>見出し</header><main><h1>ローカル応答</h1><p>取得する本文</p></main></body></html>"
@@ -57,3 +59,49 @@ def test_fetch_cli_unsupported(capsys: pytest.CaptureFixture[str]) -> None:
     err = capsys.readouterr().err
     assert "Content-Type: application/octet-stream" in err
     assert len(err.strip().splitlines()) == 1
+
+
+@pytest.fixture(name="site_calls")
+def _site_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    calls: list[str] = []
+
+    def fetch(url: str, **kwargs) -> str:
+        del kwargs
+        calls.append(url)
+        return "専用の取得先の本文"
+
+    monkeypatch.setattr(htmlrag_sites, "fetch", fetch)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("options", "site_used"),
+    [
+        ([], True),
+        (["--accept", pytilpack.htmlrag.DEFAULT_ACCEPT], True),
+        (["--raw"], False),
+        (["--accept=text/html"], False),
+    ],
+)
+def test_fetch_cli_site_conditions(
+    capsys: pytest.CaptureFixture[str], site_calls: list[str], options: list[str], site_used: bool
+) -> None:
+    with pytilpack.flask.run(_app(), port=0) as port:
+        url = f"http://127.0.0.1:{port}/"
+        main(["fetch", *options, url])
+    out = capsys.readouterr().out
+    assert ("専用の取得先の本文" in out) == site_used
+    assert ("取得する本文" in out) != site_used
+    assert site_calls == ([url] if site_used else [])
+
+
+def test_fetch_cli_help(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["fetch", "--help"])
+    out = "".join(capsys.readouterr().out.split())
+    description = out[out.index("主に") :]
+    assert description.startswith("主にAIエージェントが外部の資料を読むためのwget・curlの代わり")
+    for name in ("ChatGPT", "Gemini", "StackOverflow", "GitHub", "GitLab", "npm", "YouTube"):
+        assert name in description
+    assert "専用の取得先から本文を取得" in description
+    assert "--rawの指定時と、--acceptが既定値と異なる時を除く" in description

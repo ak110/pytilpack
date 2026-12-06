@@ -12,6 +12,10 @@ import mcp.client.stdio
 import mcp.client.streamable_http
 import pytest
 
+import pytilpack._htmlrag_sites as htmlrag_sites
+import pytilpack.cli.mcp
+import pytilpack.htmlrag
+
 
 @pytest.fixture(name="page_url")
 def _page_url() -> Iterator[str]:
@@ -107,3 +111,40 @@ async def test_mcp_http_fetch_url(page_url: str) -> None:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
             await asyncio.wait_for(process.communicate(), timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_mcp_fetch_url_description() -> None:
+    server = pytilpack.cli.mcp._create_server()  # pylint: disable=protected-access
+    tools = {tool.name: tool for tool in await server.list_tools()}
+    description = tools["fetch_url"].description
+    assert description is not None
+    assert description.startswith("主にAIエージェントが外部の資料を読むためのwget・curlの代わり")
+    for name in ("ChatGPT", "Gemini", "Stack Overflow", "GitHub", "GitLab", "npm", "YouTube"):
+        assert name in description
+    assert "専用の取得先から本文を取得" in description
+    assert "raw" not in description
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("arguments", "site_used"),
+    [({}, True), ({"accept": pytilpack.htmlrag.DEFAULT_ACCEPT}, True), ({"accept": "text/plain"}, False)],
+)
+async def test_mcp_fetch_url_site_conditions(
+    monkeypatch: pytest.MonkeyPatch, page_url: str, arguments: dict[str, str], site_used: bool
+) -> None:
+    calls: list[str] = []
+
+    def fetch(url: str, **kwargs) -> str:
+        del kwargs
+        calls.append(url)
+        return "専用の取得先の本文"
+
+    monkeypatch.setattr(htmlrag_sites, "fetch", fetch)
+    server = pytilpack.cli.mcp._create_server()  # pylint: disable=protected-access
+    result = await server.call_tool("fetch_url", {"url": page_url, **arguments})
+    assert isinstance(result, mcp.types.CallToolResult)
+    texts = [item.text for item in result.content if item.type == "text"]
+    assert any(("専用の取得先の本文" if site_used else "MCP fixture page") in text for text in texts)
+    assert calls == ([page_url] if site_used else [])
