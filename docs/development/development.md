@@ -166,12 +166,39 @@ MkDocs + mkdocs-llmstxtで利用者向けガイドとllms.txtを生成し、GitH
 
 ## リリース手順
 
-事前に`gh`コマンドをインストールして`gh auth login`でログインし、以下のコマンドのいずれかを実行。
+Releaseワークフロー（`release.yaml`）はCIで検収したmasterのコミットの完全なSHAを`expected_sha`で受け取り、起動時のmasterの先端と一致する場合だけ公開する。
+`expected_sha`は必須のため、`bump`だけを渡す起動は失敗する。
+
+通常の公開にはdotfilesの`releaser`コマンドを使う。
+`releaser`はpushとCIの完了を待ち、検収したコミットのSHAを`expected_sha`へ渡して`release.yaml`を起動する。
 
 ```bash
-gh workflow run release.yaml --field="bump=PATCH"
-gh workflow run release.yaml --field="bump=MINOR"
-gh workflow run release.yaml --field="bump=MAJOR"
+releaser patch  # minor・majorも指定できる
 ```
+
+`releaser`を使わずに手動で起動する場合は、事前に`gh`コマンドをインストールして`gh auth login`でログインし、次の順に実行する。
+
+1. masterの先端の完全なSHA（小文字16進数40桁）を取得し、変数`sha`へ入れる
+
+    ```bash
+    git fetch origin
+    sha="$(git rev-parse origin/master)"
+    ```
+
+2. そのSHAでCI（`ci.yaml`）が成功したことを確かめる
+
+    ```bash
+    gh run list --workflow=ci.yaml --branch=master --commit="$sha"
+    ```
+
+3. CIで検収した同じSHAを`expected_sha`へ渡して起動する。
+   `bump`には`PATCH`・`MINOR`・`MAJOR`のいずれかを指定する
+
+    ```bash
+    gh workflow run release.yaml --ref=master --field="bump=PATCH" --field="expected_sha=$sha"
+    ```
+
+起動までにmasterが進むと、`expected_sha`が起動時の先端と一致せず、Releaseはタグの作成より前に失敗する。
+その場合は新しい先端で手順1から検収し直し、そのSHAで起動し直す。
 
 <https://github.com/ak110/pytilpack/actions>で状況を確認できる。
