@@ -20,7 +20,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
             "主にAIエージェントが外部の資料を読むためのwget・curlの代わりで、URL先の本文を取得して標準出力に出力します。"
             "HTMLは簡略化し、他のテキスト形式・JSON・XMLはそのまま出力します。"
             "普通の取得では本文を取れない有名サイト（ChatGPT・Geminiの共有リンク、Stack Overflow、"
-            "GitHub・GitLabのファイルやIssue、npm、YouTubeなど）は、専用の取得先から本文を取得します"
+            "GitHubのファイルやIssue、GitLabのファイル、npm、YouTubeなど）は、専用の取得先から本文を取得します"
             "（--rawの指定時と、--acceptが既定値と異なる時を除く）。"
             "接続エラーと一時的なHTTPエラーは再試行し、HTTPエラーと扱えない形式は終了コード1で終了します"
         ),

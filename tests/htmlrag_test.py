@@ -572,3 +572,36 @@ def test_fetch_url_youtube(router: _Router, url: str) -> None:
     page = f"<html><script>var ytInitialPlayerResponse = {json.dumps(player)};var x = {{}};</script></html>"
     router.add("https://www.youtube.com/watch?v=vid_01", page, content_type="text/html")
     assert pytilpack.htmlrag.fetch_url(url) == "# 動画\n\nチャンネル: チャンネル\n\n## 概要欄\n\n概要\n2行目\n"
+
+
+@pytest.mark.parametrize(
+    ("url", "routes"),
+    [
+        (
+            "https://gitlab.com/group/project",
+            {"https://gitlab.com/api/v4/projects/group%2Fproject": {"description": "説明", "readme_url": None}},
+        ),
+        (
+            "https://crates.io/crates/demo",
+            {
+                "https://crates.io/api/v1/crates/demo": {
+                    "crate": {"name": "demo", "description": "説明", "max_stable_version": "1.0.0", "max_version": "1.0.0"}
+                }
+            },
+        ),
+        (
+            "https://crates.io/crates/demo",
+            {
+                "https://crates.io/api/v1/crates/demo": {
+                    "crate": {"name": "demo", "description": "説明", "max_stable_version": None, "max_version": "0.1.0-rc"}
+                }
+            },
+        ),
+    ],
+)
+def test_fetch_url_site_missing_readme_fallback(router: _Router, url: str, routes: dict[str, object]) -> None:
+    for route, body in routes.items():
+        router.add(route, body)
+    router.add(url, "<html><body><p>元のページ</p></body></html>", content_type="text/html")
+    assert pytilpack.htmlrag.fetch_url(url) == "<p>元のページ</p>"
+    assert router.urls()[-1] == url

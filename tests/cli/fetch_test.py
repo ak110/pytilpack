@@ -104,4 +104,6 @@ def test_fetch_cli_help(capsys: pytest.CaptureFixture[str]) -> None:
     for name in ("ChatGPT", "Gemini", "StackOverflow", "GitHub", "GitLab", "npm", "YouTube"):
         assert name in description
     assert "専用の取得先から本文を取得" in description
+    assert "GitLabのファイル" in description
+    assert "GitLabのファイルやIssue" not in description
     assert "--rawの指定時と、--acceptが既定値と異なる時を除く" in description

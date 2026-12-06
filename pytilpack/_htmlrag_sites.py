@@ -382,13 +382,11 @@ def _gitlab(context: _Context, parsed: urllib.parse.SplitResult, segments: list[
     if "-" not in segments:
         project = "/".join(segments)
         data = context.get_json(f"https://gitlab.com/api/v4/projects/{urllib.parse.quote(project, safe='')}")
+        readme_url = _require_str(data.get("readme_url"), "readme_url")
+        if "/-/blob/" not in readme_url:
+            raise SiteFetchError(f"readme_urlの形式が想定と違います: {readme_url}")
+        readme = context.get_text(readme_url.replace("/-/blob/", "/-/raw/", 1))
         description = (data.get("description") or "").strip()
-        readme_url = data.get("readme_url")
-        readme = ""
-        if isinstance(readme_url, str) and "/-/blob/" in readme_url:
-            readme = context.get_text(readme_url.replace("/-/blob/", "/-/raw/", 1))
-        if description == "" and readme == "":
-            raise SiteFetchError("GitLabのプロジェクトに説明もREADMEもありません")
         return _join_description(data.get("path_with_namespace") or project, description, readme)
     dash = segments.index("-")
     if dash >= 2 and len(segments) >= dash + 4 and segments[dash + 1] == "blob":
@@ -536,12 +534,8 @@ def _crates_io(context: _Context, parsed: urllib.parse.SplitResult, segments: li
         return None
     name = urllib.parse.quote(segments[1], safe="")
     crate = context.get_json(f"https://crates.io/api/v1/crates/{name}")["crate"]
-    version = crate.get("max_stable_version") or crate["max_version"]
-    readme = ""
-    try:
-        readme = context.get_html(f"https://crates.io/api/v1/crates/{name}/{urllib.parse.quote(version, safe='')}/readme")
-    except Exception:
-        readme = ""
+    version = _require_str(crate.get("max_stable_version"), "max_stable_version")
+    readme = context.get_html(f"https://crates.io/api/v1/crates/{name}/{urllib.parse.quote(version, safe='')}/readme")
     return _join_description(f"{crate['name']} {version}", (crate.get("description") or "").strip(), readme)
 
 

@@ -63,7 +63,7 @@ def _create_server() -> MCPServer:
             "主にAIエージェントが外部の資料を読むためのwget・curlの代わりで、URLから本文を取得して返す。"
             "HTMLは簡略化し、他のテキスト形式・JSON・XMLはそのまま返す。"
             "普通の取得では本文を取れない有名サイト（ChatGPT・Geminiの共有リンク、Stack Overflow、"
-            "GitHub・GitLabのファイルやIssue、npm、YouTubeなど）は、専用の取得先から本文を取得する"
+            "GitHubのファイルやIssue、GitLabのファイル、npm、YouTubeなど）は、専用の取得先から本文を取得する"
             "（acceptが既定値と異なる時を除く）。"
             "接続エラーと一時的なHTTPエラーは再試行する。\n\n"
             "Args:\n"

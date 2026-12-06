@@ -123,6 +123,8 @@ async def test_mcp_fetch_url_description() -> None:
     for name in ("ChatGPT", "Gemini", "Stack Overflow", "GitHub", "GitLab", "npm", "YouTube"):
         assert name in description
     assert "専用の取得先から本文を取得" in description
+    assert "GitLabのファイル" in description
+    assert "GitLabのファイルやIssue" not in description
     assert "raw" not in description
 
 
