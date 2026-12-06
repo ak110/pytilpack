@@ -1,12 +1,18 @@
-__lazy_modules__ = ["fcntl", "os", "pathlib", "pytilpack.functools", "secrets", "threading"]
+__lazy_modules__ = ["fcntl", "msvcrt", "os", "pathlib", "pytilpack.functools", "secrets", "sys", "threading", "typing"]
 
-import fcntl
 import os
 import pathlib
 import secrets
+import sys
 import threading
+import typing
 
 import pytilpack.functools
+
+if sys.platform == "win32":
+    import msvcrt  # pylint: disable=import-error
+else:
+    import fcntl
 
 _lock = threading.Lock()
 
@@ -22,7 +28,7 @@ def generate_secret_key(cache_path: str | pathlib.Path, nbytes: int | None = Non
             return os.open(path, flags | os.O_CREAT, 0o600)
 
         with open(cache_path, "r+b", opener=opener) as secret:
-            fcntl.flock(secret.fileno(), fcntl.LOCK_EX)
+            _lock_file(secret)
             try:
                 secret_key = secret.read()
                 if not secret_key:
@@ -33,4 +39,20 @@ def generate_secret_key(cache_path: str | pathlib.Path, nbytes: int | None = Non
                     secret.flush()
                 return secret_key
             finally:
-                fcntl.flock(secret.fileno(), fcntl.LOCK_UN)
+                _unlock_file(secret)
+
+
+def _lock_file(file: typing.BinaryIO) -> None:
+    if sys.platform == "win32":
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+    else:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+
+
+def _unlock_file(file: typing.BinaryIO) -> None:
+    if sys.platform == "win32":
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
