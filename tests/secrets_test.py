@@ -9,8 +9,6 @@ import pytest
 
 import pytilpack.secrets
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="pytilpack.secretsはUnix専用のfcntlに依存するため")
-
 
 def test_generate_secret_key(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "secret_key"
@@ -20,9 +18,16 @@ def test_generate_secret_key(tmp_path: pathlib.Path) -> None:
     secret_key2 = pytilpack.secrets.generate_secret_key(path)
     assert len(secret_key1) == 17
     assert secret_key1 == secret_key2 == path.read_bytes()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windowsではファイルの権限を設定しないため")
+def test_generate_secret_key_permission(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "secret_key"
+    pytilpack.secrets.generate_secret_key(path)
     assert (os.stat(path).st_mode & 0o777) == 0o600
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windowsではファイルの権限を設定しないため")
 def test_generate_secret_key_permission_with_open_umask(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "secret_key"
     original_open = os.open

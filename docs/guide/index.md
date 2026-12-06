@@ -97,7 +97,8 @@ APIの詳細は[ソースコード](https://github.com/ak110/pytilpack/tree/mast
 - `pytilpack.crypto`: 署名・トークン関連
 - `pytilpack.msal`
 - `pytilpack.pycrypto`: AES-GCM暗号化
-- `pytilpack.secrets`: シークレットキー関連。Unix専用（ファイルロックに`fcntl`を使う）
+- `pytilpack.secrets`: シークレットキー関連。Unixでは鍵ファイルを権限`0o600`で作る。
+  Windowsではファイルのアクセス権（ACL）を設定しないため、保存先は`%LOCALAPPDATA%`配下などユーザー専用のディレクトリを選ぶ
 
 ### HTTP・Web
 

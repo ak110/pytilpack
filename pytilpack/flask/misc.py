@@ -6,6 +6,7 @@ __lazy_modules__ = [
     "pathlib",
     "pytilpack.data_url",
     "pytilpack.python",
+    "pytilpack.secrets",
     "pytilpack.web",
     "threading",
     "time",
@@ -26,6 +27,7 @@ import werkzeug.serving
 
 import pytilpack.data_url
 import pytilpack.python
+import pytilpack.secrets
 import pytilpack.web
 
 __all__ = [
@@ -47,9 +49,6 @@ _TIMESTAMP_CACHE: dict[str, int] = {}
 
 @pytilpack.python.deprecated("Use pytilpack.secrets.generate_secret_key instead.")
 def generate_secret_key(cache_path: str | pathlib.Path) -> bytes:
-    # secretsはUnix専用fcntlを使うため、この機能を呼ぶ場合だけ読み込む。
-    import pytilpack.secrets  # pylint: disable=import-outside-toplevel,redefined-outer-name
-
     return pytilpack.secrets.generate_secret_key(cache_path)
 
 
