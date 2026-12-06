@@ -17,16 +17,21 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  release:
+  # 検収済みのコミットにタグを付けて配布物を構築する。
+  # 公開に使うOIDCトークンの権限は持たせず、構築した配布物はartifactとして公開ジョブへ渡す。
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.next.outputs.next }}
     steps:
       - name: Validate release dispatch
         env:
@@ -167,12 +172,70 @@ jobs:
           python-version: "3.15"
           enable-cache: true
 
-      - name: Build and publish to PyPI
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-        run: |
-          uv build
-          uv publish --check-url=https://pypi.org/simple/
+      - name: Build distributions
+        run: uv build
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Prune uv cache for CI
+        run: uv cache prune --ci
+
+  # 構築ジョブの配布物に署名付き来歴証明とPEP 740証明を付けてから、Trusted PublishingでPyPIへ公開する。
+  # PyPIのTrusted Publisherには、このworkflow（release.yaml）とenvironment pypiを登録する。
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pytilpack/
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Generate PEP 740 attestations
+        uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
+        with:
+          paths: dist/*
+
+      - name: Publish to PyPI
+        run: uv publish --trusted-publishing=always --check-url=https://pypi.org/simple/
+
+  # PyPIへの公開後にGitHub Releaseを作成する。既存のReleaseに検証方法の案内が無ければ加える。
+  github-release:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Generate release notes
         uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
@@ -182,21 +245,53 @@ jobs:
           OUTPUT: CHANGES.md
 
       - name: Append changelog link
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           prev_tag="$(git tag --sort=version:refname | grep -E '^v[0-9]' | tail -2 | head -1)"
           printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
-            "${{ github.repository }}" "${prev_tag}" "${{ steps.next.outputs.next }}" >> CHANGES.md
+            "${{ github.repository }}" "${prev_tag}" "$TAG" >> CHANGES.md
 
-      - name: Create GitHub Release
+      - name: Create GitHub Release with verification instructions
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
-          if gh release view "${{ steps.next.outputs.next }}" >/dev/null 2>&1; then
-            echo "Release ${{ steps.next.outputs.next }} already exists, skipping (no action needed; the existing release is kept)"
-          else
-            gh release create "${{ steps.next.outputs.next }}" \
-              --title="${{ steps.next.outputs.next }}" --notes-file=CHANGES.md
-          fi
+          set -euo pipefail
 
-      - name: Prune uv cache for CI
-        run: uv cache prune --ci
+          version="${TAG#v}"
+          instructions="$(cat <<EOF
+          ## 配布物の署名とソースコミットを検証する
+
+          PyPIのwheelとsdistには、GitHubの署名付き来歴証明が付いています。
+          \`gh auth login\`または\`GH_TOKEN\`でGitHub CLIを認証してから、
+          次のコマンドで署名したワークフローと公開タグのコミットを確かめられます。
+
+          \`\`\`shell
+          pip download --no-deps --dest dist "pytilpack==$version"
+          source_sha="\$(gh api repos/ak110/pytilpack/commits/$TAG --jq .sha)"
+          gh attestation verify dist/pytilpack-$version-py3-none-any.whl \\
+            --repo ak110/pytilpack \\
+            --signer-workflow ak110/pytilpack/.github/workflows/release.yaml \\
+            --source-digest "\$source_sha"
+          \`\`\`
+
+          sdist（PyPIの「Download files」から取得する\`pytilpack-$version.tar.gz\`）も同じオプションで検証できます。
+          証明が記録するソースコミットは、リリースタグが指すコミットと一致します。
+          コミットの取得や検証に失敗した場合、来歴は確認できていません。
+          PyPIのファイル詳細には、同じワークフローによるPEP 740の証明も表示されます。
+          [来歴証明の一覧](https://github.com/ak110/pytilpack/attestations)
+          EOF
+          )"
+
+          if body="$(gh release view "$TAG" --json body --jq .body)"; then
+            if [[ "$body" == *"$instructions"* ]]; then
+              echo "Release $TAG already has the verification instructions; keeping it unchanged."
+              exit 0
+            fi
+            printf '%s\n\n%s\n' "$body" "$instructions" > RELEASE_BODY.md
+            gh release edit "$TAG" --notes-file=RELEASE_BODY.md
+          else
+            printf '\n%s\n' "$instructions" >> CHANGES.md
+            gh release create "$TAG" --title="$TAG" --verify-tag --notes-file=CHANGES.md
+          fi

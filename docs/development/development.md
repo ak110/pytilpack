@@ -169,6 +169,12 @@ MkDocs + mkdocs-llmstxtで利用者向けガイドとllms.txtを生成し、GitH
 Releaseワークフロー（`release.yaml`）はCIで検収したmasterのコミットの完全なSHAを`expected_sha`で受け取り、起動時のmasterの先端と一致する場合だけ公開する。
 `expected_sha`は必須のため、`bump`だけを渡す起動は失敗する。
 
+Releaseワークフローはタグ付けと配布物の構築（`build`）、PyPIへの公開（`publish`）、GitHub Releaseの作成（`github-release`）の3ジョブで進む。
+`publish`ジョブは構築したwheelとsdistに`actions/attest`で来歴証明を、`astral-sh/attest-action`でPEP 740の証明を付けてから、Trusted Publishingで公開する。
+PyPIのTrusted Publisherには、owner `ak110`、repository `pytilpack`、workflow `release.yaml`、environment `pypi`を登録する。
+APIトークンは使わない。
+途中のジョブが失敗した場合は、失敗したジョブだけを再実行すると同じ配布物で公開を続けられる。
+
 通常の公開にはdotfilesの`releaser`コマンドを使う。
 `releaser`はpushとCIの完了を待ち、検収したコミットのSHAを`expected_sha`へ渡して`release.yaml`を起動する。
 

@@ -32,6 +32,26 @@ uvx --from='pytilpack[sqlalchemy]' pytilpack wait-for-db-connection 'sqlite:///:
 SQLiteの標準ドライバ以外は、URIに対応するDBドライバも同じ環境へ導入する。
 導入例は[CLIコマンドのDB接続待機](cli.md#pytilpack-wait-for-db-connection)を参照。
 
+### 配布物の来歴の検証
+
+PyPIへTrusted Publishingで公開した版のwheelとsdistには、GitHubの署名付き来歴証明が付く。
+GitHub CLIを`gh auth login`か`GH_TOKEN`で認証してから、署名したワークフロー（`release.yaml`）と公開タグのコミットを確かめられる。
+証明が記録するソースコミットは、リリースタグが指すコミットと一致する。
+
+```bash
+version=1.2.3  # 検証する版
+pip download --no-deps --dest dist "pytilpack==$version"
+source_sha="$(gh api "repos/ak110/pytilpack/commits/v$version" --jq .sha)"
+gh attestation verify "dist/pytilpack-$version-py3-none-any.whl" \
+  --repo ak110/pytilpack \
+  --signer-workflow ak110/pytilpack/.github/workflows/release.yaml \
+  --source-digest "$source_sha"
+```
+
+sdist（`pytilpack-<版>.tar.gz`）も同じオプションで検証できる。
+各版のGitHub Releaseの本文にも同じ手順を載せている。
+証明の一覧は[GitHubの来歴証明の一覧](https://github.com/ak110/pytilpack/attestations)、PEP 740の証明はPyPIの各ファイルの詳細で確認できる。
+
 ## extras一覧
 
 | Extra | 対象モジュール | 直接依存パッケージ（バージョン指定を除く） |
