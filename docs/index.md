@@ -1,5 +1,5 @@
 ---
-description: Pythonの主要ライブラリ向けの軽量ユーティリティ集pytilpackの文書の入口。
+description: Pythonの主要ライブラリ向けの軽量ユーティリティ集。pytilpackの文書の入口。
 # OGP画像の題名。og:titleとサイト名はpytilpackのため、画像には説明を大きく出す（空白は改行の位置）
 social:
   cards_layout_options:
