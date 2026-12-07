@@ -62,10 +62,10 @@ markdown_extensions:
 nav:
   - ホーム: index.md
   - 使い方:
-      - 概要: guide/index.md
+      - 利用者向けガイド: guide/index.md
       - CLIコマンド: guide/cli.md
       - アプリケーション層の暗号化: guide/encrypted-transport.md
   - 開発:
-      - 概要: development/index.md
+      - 開発者向けガイド: development/index.md
       - 開発手順: development/development.md
       - アーキテクチャ: development/architecture.md

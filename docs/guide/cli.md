@@ -1,3 +1,7 @@
+---
+description: pytilpackのCLIコマンドの使い方。
+---
+
 # CLIコマンド
 
 一部機能はCLIから利用できる。

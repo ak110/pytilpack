@@ -1,4 +1,5 @@
 ---
+description: Quartアプリの通信をアプリケーション層でも暗号化するEncryptedTransportの使い方。
 # OGP画像の題名は空白でだけ改行されるため、1行に収まらない題名へ区切りを入れる
 social:
   cards_layout_options:
