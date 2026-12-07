@@ -183,7 +183,7 @@ self.addEventListener("push", () => {});
 """
 
 
-def _make_site(prefix: str = "", service_worker_script: str | None = None) -> _Site:
+def _make_site(prefix: str = "", service_worker_script: str | None = None, exclude_paths: list[str] | None = None) -> _Site:
     app = quart.Quart(__name__)
     app.secret_key = "browser-test-secret-key-0123456789"
     app.config["QUART_AUTH_COOKIE_SECURE"] = False
@@ -292,7 +292,9 @@ def _make_site(prefix: str = "", service_worker_script: str | None = None) -> _S
         return quart.Response(_LEGACY_PUSH_WORKER, content_type="text/javascript")
 
     raw_app = app.asgi_app
-    transport = pytilpack.quart.EncryptedTransport(app, exclude_paths=_EXCLUDE, service_worker_script=service_worker_script)
+    transport = pytilpack.quart.EncryptedTransport(
+        app, exclude_paths=_EXCLUDE if exclude_paths is None else exclude_paths, service_worker_script=service_worker_script
+    )
     app.asgi_app = transport  # type: ignore[method-assign]
     if prefix:
         app.asgi_app = pytilpack.quart.ProxyFix(app)  # type: ignore[method-assign]
@@ -516,19 +518,74 @@ async def test_narrow_cookie_path(caplog: pytest.LogCaptureFixture) -> None:
             assert all(b"acct=" not in value for name, value in exchange.request_headers if name == b"cookie")
 
 
+_BOOTSTRAP_TITLES = {
+    "en-US": {"sw": "Service Worker required", "failed": "Failed to load"},
+    "ja-JP": {"sw": "Service Workerが必要です", "failed": "読み込みに失敗しました"},
+}
+_BOOTSTRAP_MESSAGES = {
+    "en-US": {"sw": "requires a browser with Service Worker", "failed": "could not be loaded through the encrypted"},
+    "ja-JP": {"sw": "Service Workerを使えるブラウザ", "failed": "暗号化した通信でページを読み込めませんでした"},
+}
+
+
+async def _wait_bootstrap_message(page, text: str) -> None:
+    await page.wait_for_function(
+        "(text) => document.getElementById('pytilpack-transport-message').textContent.includes(text)", arg=text
+    )
+
+
 @pytest.mark.asyncio
-async def test_first_access_and_disabled_service_worker() -> None:
+@pytest.mark.parametrize("locale", ["en-US", "ja-JP"])
+async def test_first_access_and_disabled_service_worker(locale: str) -> None:
     site = _make_site()
-    async with _serve(site), _browser(service_workers="block") as context:
+    async with _serve(site), _browser(service_workers="block", locale=locale) as context:
         page = await context.new_page()
         await page.goto(site.base_url + "/")
-        await page.wait_for_function(
-            "document.getElementById('pytilpack-transport-message').textContent.includes('Service Worker')"
-        )
+        await _wait_bootstrap_message(page, _BOOTSTRAP_MESSAGES[locale]["sw"])
+        assert await page.title() == _BOOTSTRAP_TITLES[locale]["sw"]
         status = await page.evaluate("fetch('/api/count', {method: 'POST'}).then((r) => r.status)")
         assert status == 403
         assert site.calls == collections.Counter()
         assert b"MARK-INDEX-BODY" not in site.recorder.dump()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locale", ["en-US", "ja-JP"])
+async def test_bootstrap_repeated_failure_title(locale: str) -> None:
+    site = _make_site()
+    async with _serve(site), _browser(locale=locale) as context:
+        await context.add_init_script(
+            "sessionStorage.setItem('pytilpack-transport-bootstrap',"
+            " JSON.stringify({url: location.href, time: Date.now(), count: 2}));"
+        )
+        page = await context.new_page()
+        await page.goto(site.base_url + "/")
+        await _wait_bootstrap_message(page, _BOOTSTRAP_MESSAGES[locale]["failed"])
+        assert await page.title() == _BOOTSTRAP_TITLES[locale]["failed"]
+        assert site.calls["index"] == 0
+
+
+@pytest.mark.asyncio
+async def test_excluded_favicon_reaches_app_while_bootstrap_shown() -> None:
+    site = _make_site(exclude_paths=[*_EXCLUDE, "/favicon.ico"])
+
+    @site.app.route("/favicon.ico")
+    async def favicon():
+        site.calls["favicon"] += 1
+        return quart.Response(b"MARK-FAVICON", content_type="image/x-icon")
+
+    async with _serve(site), _browser(channel="chromium", service_workers="block", locale="en-US") as context:
+        page = await context.new_page()
+        await page.goto(site.base_url + "/")
+        await _wait_bootstrap_message(page, _BOOTSTRAP_MESSAGES["en-US"]["sw"])
+        for _ in range(100):
+            if site.calls["favicon"] > 0:
+                break
+            await asyncio.sleep(0.1)
+        favicons = [e for e in site.recorder.exchanges if e.path == "/favicon.ico"]
+        assert favicons and all(e.status == 200 for e in favicons)
+        assert site.calls["favicon"] == len(favicons)
+        assert site.calls["index"] == 0
 
 
 @pytest.mark.asyncio

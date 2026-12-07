@@ -31,6 +31,13 @@ extra_css:
 plugins:
   - search:
       lang: ja
+  # ページごとのOGP（題名・説明・画像・URL）を出す。画像の生成にCairoが要るため、公開用のワークフロー（docs.yaml）が環境変数PYTILPACK_DOCS_SOCIALを設定した時だけ有効にする。
+  # concurrencyを1にするのは、フォントの初回取得の途中で他のスレッドが細字へ落ちる競合を避けるため（mkdocs-material 9.8.2で確認）。
+  - social:
+      enabled: !ENV [PYTILPACK_DOCS_SOCIAL, false]
+      concurrency: 1
+      cards_layout_options:
+        font_family: Noto Sans JP
   - llmstxt:
       full_output: llms-full.txt
       markdown_description: |

@@ -153,6 +153,16 @@ CIは各pushの全件を実行し、選択は手元の検証だけに使う。
 
 MkDocs + mkdocs-llmstxtで利用者向けガイドとllms.txtを生成し、GitHub Pagesにデプロイする。
 
+### OGPの画像
+
+Material for MkDocsの`social`プラグインが、ページごとのOGPと題名入りの画像を生成する。
+画像の生成にはCairoが要るため、プラグインは環境変数`PYTILPACK_DOCS_SOCIAL`が`true`の時（公開用のワークフロー`docs.yaml`）だけ有効になる。
+Cairoの無い環境（Windowsなど）でも、`make docs`と`uv run --frozen mkdocs build --strict`はOGPなしで成功する。
+
+手元で画像を確かめるには、Cairoを導入した環境で`PYTILPACK_DOCS_SOCIAL=true uv run --frozen mkdocs build --strict`を実行し、`site/assets/images/social/`の画像を見る。
+フォントは初回にGoogle Fontsから取得する。
+画像の題名は空白でだけ改行され、空白の無い長い日本語の題名は、枠の幅を越えた部分が画像に描かれない。このような題名は、ページのfrontmatterの`social.cards_layout_options.title`で区切りの空白を入れる（例は`docs/guide/encrypted-transport.md`）。
+
 ### モジュールの追加・変更
 
 1. 対応する実装とテストを、[アーキテクチャ](architecture.md)の「テスト規約」に従って追加する

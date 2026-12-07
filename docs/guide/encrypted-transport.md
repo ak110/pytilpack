@@ -1,3 +1,10 @@
+---
+# OGP画像の題名は空白でだけ改行されるため、1行に収まらない題名へ区切りを入れる
+social:
+  cards_layout_options:
+    title: アプリケーション層の 暗号化
+---
+
 # アプリケーション層の暗号化（`pytilpack.quart.EncryptedTransport`）
 
 `EncryptedTransport`はQuartアプリのブラウザとサーバーの間のリクエストとレスポンスを、HTTPSとは別にアプリケーション層でも暗号化するASGIミドルウェアである。
@@ -38,6 +45,15 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app)
 
 ```python
 app.asgi_app = pytilpack.quart.EncryptedTransport(app, exclude_paths=["/healthz", "/webhooks"])
+```
+
+起動用ページ（Service Workerを準備する間と、準備できない時に出るページ）の表示中は、タブにアプリのファビコンが出ない。
+ブラウザが自動で取得する`/favicon.ico`がService Workerを経由せず、ミドルウェアが403を返すためである。
+ファビコンを出すには、ファビコンのパスを`exclude_paths`へ加える。
+この場合、ファビコンの要求と応答は暗号化されない。
+
+```python
+app.asgi_app = pytilpack.quart.EncryptedTransport(app, exclude_paths=["/favicon.ico"])
 ```
 
 ### `ProxyFix`との順序

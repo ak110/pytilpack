@@ -140,7 +140,7 @@ dev = [
     "aiosqlite<0.22", # 0.22 系には不具合があるようで pytest が終わらなくなる
     "litellm>=1.112.0",
     "mkdocs-llmstxt>=0.2",
-    "mkdocs-material>=9.6",
+    "mkdocs-material[imaging]>=9.6",
     "mkdocs>=1.6",
     "playwright>=1.65.3",
     "pyfltr[python]>=3.34.0",

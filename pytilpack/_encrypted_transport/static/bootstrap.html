@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Loading</title>
+<title>JavaScript required</title>
 </head>
 <body>
 <p id="pytilpack-transport-message">Loading...</p>
@@ -14,13 +14,17 @@
   const SW = __PYTILPACK_TRANSPORT_SW__;
   const SCOPE = __PYTILPACK_TRANSPORT_SCOPE__;
   const ja = (navigator.language || "").startsWith("ja");
-  const show = (en, jaText) => {
+  const show = (en, jaText, titleEn, titleJa) => {
+    document.title = ja ? titleJa : titleEn;
     document.getElementById("pytilpack-transport-message").textContent = ja ? jaText : en;
   };
+  show("Loading...", "読み込み中...", "Loading", "読み込み中");
   if (!("serviceWorker" in navigator)) {
     show(
       "This page requires a browser with Service Worker support enabled.",
       "このページの表示には、Service Workerを使えるブラウザ（有効な状態）が必要です。",
+      "Service Worker required",
+      "Service Workerが必要です",
     );
     return;
   }
@@ -37,6 +41,8 @@
     show(
       "The page could not be loaded through the encrypted connection. Reload the page to try again.",
       "暗号化した通信でページを読み込めませんでした。再読み込みして、もう一度試してください。",
+      "Failed to load",
+      "読み込みに失敗しました",
     );
     sessionStorage.removeItem(key);
     return;
@@ -54,6 +60,8 @@
     show(
       "This page requires a browser with Service Worker support enabled.",
       "このページの表示には、Service Workerを使えるブラウザ（有効な状態）が必要です。",
+      "Service Worker required",
+      "Service Workerが必要です",
     );
     return;
   }
