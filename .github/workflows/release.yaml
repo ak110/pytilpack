@@ -256,13 +256,17 @@ jobs:
       - name: Publish to PyPI
         run: |
           set -euo pipefail
-          for file in dist/*.whl dist/*.tar.gz; do
-            if [[ ! -s "$file.publish.attestation" ]]; then
+          files=(dist/*.whl dist/*.tar.gz)
+          attestations=()
+          for file in "${files[@]}"; do
+            attestation="$file.publish.attestation"
+            if [[ ! -s "$attestation" ]]; then
               echo "公開候補 $file のPEP 740証明がありません。" >&2
               exit 1
             fi
+            attestations+=("$attestation")
           done
-          uv publish --trusted-publishing=always --check-url=https://pypi.org/simple/ dist/*.whl dist/*.tar.gz
+          uv publish --trusted-publishing=always --check-url=https://pypi.org/simple/ "${files[@]}" "${attestations[@]}"
 
       - name: Verify published distributions
         run: uv run --no-project python scripts/check_release_distributions.py dist "${TAG#v}" --pypi after

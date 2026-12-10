@@ -7,11 +7,14 @@ import json
 import pathlib
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
 
 _PROJECT = "pytilpack2"
+_PYPI_AFTER_ATTEMPTS = 7
+_PYPI_AFTER_INTERVAL_SECONDS = 10
 _PUBLISHER = {
     "kind": "GitHub",
     "repository": "ak110/pytilpack",
@@ -61,8 +64,12 @@ def _pypi_json(path: str) -> dict | None:
     try:
         request = urllib.request.Request(f"https://pypi.org/{path}", headers={"Cache-Control": "no-cache"})
         with urllib.request.urlopen(request, timeout=15) as response:
-            return json.load(response)
+            data = json.load(response)
+            if not isinstance(data, dict):
+                raise ValueError(f"PyPIの {path} がJSONオブジェクトを返しませんでした。")
+            return data
     except urllib.error.HTTPError as exc:
+        exc.close()
         if exc.code != 404:
             raise
         return None
@@ -82,21 +89,44 @@ def _has_publish_attestation(provenance: dict, filename: str, digest: str) -> bo
 
 
 def check_pypi(files: tuple[pathlib.Path, pathlib.Path], version: str, *, complete: bool) -> None:
-    release = _pypi_json(f"pypi/{_PROJECT}/{version}/json")
-    published = {file["filename"]: file["digests"]["sha256"] for file in release["urls"]} if release is not None else {}
     expected = {}
     for path in files:
         with path.open("rb") as stream:
             expected[path.name] = hashlib.file_digest(stream, "sha256").hexdigest()
 
-    for filename, digest in published.items():
-        if expected.get(filename) != digest:
+    attempts = _PYPI_AFTER_ATTEMPTS if complete else 1
+    unconfirmed = set(expected)
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(_PYPI_AFTER_INTERVAL_SECONDS)
+        unconfirmed = _check_pypi_snapshot(expected, version, complete=complete)
+        if not unconfirmed:
+            return
+    raise ValueError(
+        f"PyPIに候補の全ファイルと公開証明がそろっていません（照会{attempts}回）。"
+        f"未確認: {sorted(unconfirmed)}。PyPI上の配布物と公開証明を確認してください。"
+    )
+
+
+def _check_pypi_snapshot(expected: dict[str, str], version: str, *, complete: bool) -> set[str]:
+    release = _pypi_json(f"pypi/{_PROJECT}/{version}/json")
+    published = set()
+    for file in release["urls"] if release is not None else ():
+        filename, digest = file["filename"], file["digests"]["sha256"]
+        if filename not in expected or expected[filename] != digest:
             raise ValueError(f"PyPIの{filename}が公開候補と一致しません。同じ版に異なる配布物は追加しません。")
+        published.add(filename)
+
+    unconfirmed = expected.keys() - published if complete else set()
+    for filename in sorted(published):
+        digest = expected[filename]
         provenance = _pypi_json(f"integrity/{_PROJECT}/{version}/{filename}/provenance")
+        if provenance is None and complete:
+            unconfirmed.add(filename)
+            continue
         if provenance is None or not _has_publish_attestation(provenance, filename, digest):
             raise ValueError(f"PyPIの{filename}に期待する公開証明がありません。公開状態を確認してください。")
-    if complete and published != expected:
-        raise ValueError(f"PyPIに候補の全ファイルがそろっていません。未確認: {sorted(expected.keys() - published.keys())}")
+    return unconfirmed
 
 
 def main() -> int:
