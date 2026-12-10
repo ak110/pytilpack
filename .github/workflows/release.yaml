@@ -247,6 +247,9 @@ jobs:
 
       - name: Generate PEP 740 attestations
         uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
+        env:
+          # attest-actionが固定するcffiにはPython 3.15用のwheelがない。
+          UV_PYTHON: "3.14"
         with:
           paths: dist/*.whl dist/*.tar.gz
 
