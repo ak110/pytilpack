@@ -97,7 +97,7 @@ jobs:
         run: uv sync --all-groups --all-extras
 
       - name: Test with pyfltr（pytestのみ）
-        run: uvx --exclude-newer-package pyfltr=false pyfltr ci --commands=pytest --output-format=github-annotations
+        run: uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr ci --commands=pytest --output-format=github-annotations
 
   # pytilpack.quart.EncryptedTransportの実ブラウザ（Chromium）の試験。
   # testジョブのコンテナはChromiumの共有ライブラリを含まず、非rootのためaptで導入できないため、ランナー上で実行する。

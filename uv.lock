@@ -15,7 +15,7 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P1D"
 
 [options.exclude-newer-package]
-pyfltr = false
+pyfltr2 = false
 pytilpack2 = false
 
 [manifest]
@@ -2829,8 +2829,8 @@ wheels = [
 ]
 
 [[package]]
-name = "pyfltr"
-version = "3.34.3"
+name = "pyfltr2"
+version = "3.37.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -2863,9 +2863,9 @@ dependencies = [
     { name = "uv-sort" },
     { name = "yamllint" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8b/5e/2a6f4e241e9e233b0eec73a6c66e95827e4c746e403a630ae0fb1ba8d588/pyfltr-3.34.3.tar.gz", hash = "sha256:b23d2b897cbf39462420dc6a91708f9a02a2e0c4f9a2f2568ff5750e7377af1f", size = 1007039, upload-time = "2026-11-26T23:36:53.95Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/67/d5/880f78d0a6a8fdde1dc8e4c3c02e61274e9d6572533b8bfeda2ba5c64be3/pyfltr2-3.37.0.tar.gz", hash = "sha256:38c89444b608e6ff31ff76c8bd1c294fcc5d8f8189adcbd6ff8a3c116f3bf17c", size = 1085938, upload-time = "2026-12-10T17:49:44.364Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4b/ec/f78413df6c936b8e9b5b9e4e92b588038c608ed584f12e67092614884f5d/pyfltr-3.34.3-py3-none-any.whl", hash = "sha256:2b346fc3240077b8250ba8e98b6465284fcb4ec6ecd1c0040e76386aeaefbc3e", size = 352055, upload-time = "2026-11-26T23:36:52.549Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/29/da0ea83c6f805c2dccded38dbbcebfd31ef772e9216d7c54744f5b12af9e/pyfltr2-3.37.0-py3-none-any.whl", hash = "sha256:033573ac90a3d7feea1452dc9d963cdf741ff4df429d3e968336750c7ddb746f", size = 381393, upload-time = "2026-12-10T17:49:42.864Z" },
 ]
 
 [[package]]
@@ -3194,7 +3194,7 @@ dev = [
     { name = "mkdocs-llmstxt" },
     { name = "mkdocs-material", extra = ["imaging"] },
     { name = "playwright" },
-    { name = "pyfltr" },
+    { name = "pyfltr2" },
     { name = "pylint-pydantic" },
     { name = "pyright", extra = ["nodejs"] },
     { name = "pytest-timeout" },
@@ -3292,7 +3292,7 @@ dev = [
     { name = "mkdocs-llmstxt", specifier = ">=0.2" },
     { name = "mkdocs-material", extras = ["imaging"], specifier = ">=9.6" },
     { name = "playwright", specifier = ">=1.65.3" },
-    { name = "pyfltr", extras = ["python"], specifier = ">=3.34.0" },
+    { name = "pyfltr2", extras = ["python"], specifier = ">=3.37.0" },
     { name = "pylint-pydantic", specifier = ">=0.4.1" },
     { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.403" },
     { name = "pytest-timeout", specifier = ">=2" },

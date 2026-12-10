@@ -32,14 +32,22 @@ AGENTS.mdが指定する`writing-standards`・`review-standards`と該当するr
 | コマンド | 用途 |
 | --- | --- |
 | `make format` | 整形 + 軽量lint + 自動修正（開発時の手動実行用）。実行前に仮想環境を`uv.lock`と`.python-version`のバージョンへ同期する |
-| `make test` | 全チェック実行（手元で全体を確かめる場合に使う。通常の検証は変更箇所を対象にした`pyfltr run <path>`で行い、全体はCIで判定する）。実行前に`make format`と同じ同期を行う |
+| `make test` | 全チェック実行（手元で全体を確かめる場合に使う。通常は変更箇所を対象に検証し、全体はCIで判定する）。実行前に`make format`と同じ同期を行う |
 | `make update` | 依存更新 |
 | `make docs` | ドキュメントのローカルプレビュー（`http://127.0.0.1:8000/`） |
 
-pytestはpyfltrの変更影響選択（`pytest-impact-selection`）を有効にしている。
-対象を指定しない全件のpytest（`make test`や`pyfltr run --commands=pytest`）が成功すると、testscopeの実行履歴を`.testscope/`へ記録する。
-以後の`pyfltr run --changed-since=HEAD`では、履歴が示す影響先と従来の静的な選定の和を実行する。
-`pyfltr run <path>`は指定したパスの範囲の中だけで選び、履歴が示しても範囲外のテストは足さない。
+個別の検証では、開発環境を同期した後、次のように配布名 `pyfltr2` を指定して実行する。
+CLI名は従来どおり `pyfltr` である。仮想環境の有効化やPATH上の別の `pyfltr` には依存しない。
+
+```bash
+uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run <path>
+```
+
+pytestでは変更影響選択（`pytest-impact-selection`）を有効にしている。
+対象を指定しない全件のpytestが成功すると、testscopeの実行履歴を `.testscope/` へ記録する。
+全件を実行するには `make test` を使うか、上の起動例の引数を `run --commands=pytest` にする。
+以後、引数を `run --changed-since=HEAD` にすると、履歴が示す影響先と従来の静的な選定の和を実行する。
+`run <path>` は指定したパスの範囲の中だけで選び、履歴が示しても範囲外のテストは足さない。
 パスを指定する時は、利用側のテストも自分で列挙して渡す。
 履歴が無い場合と共有設定・`conftest.py`を変えた場合は、従来の選定か全件へ戻る。
 CIは各pushの全件を実行し、選択は手元の検証だけに使う。
@@ -173,7 +181,7 @@ Cairoの無い環境（Windowsなど）でも、`make docs`と`uv run --frozen m
 2. 任意依存を使う場合は`pyproject.toml`のextraと`all`へ直接依存を宣言し、`scripts/check_extras_imports.py`の`EXTRA_MODULES`へ対応するモジュールを加える
 3. `docs/guide/index.md`のextra表とモジュール分類を更新し、プラットフォームなどの利用上の重要な制約があれば添える。CLIは`_SUBCOMMANDS`と`docs/guide/cli.md`へ加える
 4. `uv run --frozen python scripts/check_docs_api.py`で対応情報と定義元の一致を確かめる。`uv build --wheel --out-dir <空の出力ディレクトリ>`でwheelを作成する。生成されたwheelのパスを`uv run --frozen python scripts/check_extras_imports.py <wheelのパス>`へ渡して単独extraのimportを確かめる
-5. 追加・変更したファイルと関連するテストを対象に指定した`uvx --exclude-newer-package pyfltr=false pyfltr run <path>`と、`uv run --frozen mkdocs build --strict`で実装と文書を検証する
+5. 「開発コマンド」の起動例で、変更箇所と関連するテストを指定して検証する。文書は `uv run --frozen mkdocs build --strict` で確認する
 
 対応情報の不足・過剰・分類の不一致では、pre-commitとCIが失敗して所在を表示する。
 エージェントの追加作業は`add-module`スキル、既存対応の変更は`check-module-sync`スキルも同じ手順へ接続する。

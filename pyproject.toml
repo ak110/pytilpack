@@ -143,7 +143,7 @@ dev = [
     "mkdocs-material[imaging]>=9.6",
     "mkdocs>=1.6",
     "playwright>=1.65.3",
-    "pyfltr[python]>=3.34.0",
+    "pyfltr2[python]>=3.37.0",
     "pylint-pydantic>=0.4.1",
     "pyright[nodejs]>=1.1.403",
     "pytest-timeout>=2",
@@ -168,7 +168,7 @@ default-groups = ["dev"]
 # 2.4.1より新しいバージョンへ解決されmake testが成功したら撤去する。
 constraint-dependencies = ["mypy!=2.4.0,!=2.4.1"]
 exclude-newer = "1 day"
-exclude-newer-package = { pyfltr = false, pytilpack2 = false }
+exclude-newer-package = { pyfltr2 = false, pytilpack2 = false }
 
 [build-system]
 requires = ["hatch-vcs", "hatchling"]

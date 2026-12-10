@@ -28,7 +28,7 @@ verifies:
 ## 実行と更新
 
 ```bash
-uvx --exclude-newer-package pyfltr=false pyfltr run tests/pathlib_sync_links_test.py
+uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run tests/pathlib_sync_links_test.py
 ```
 
 感度確認では実ファイルを操作せず、コピー先外の差分を調べる判定器に変更あり・なしの前後データを渡す。失敗した場合は、表示された入力の組と前後の差を契約に照らし、実装と期待値のどちらが違うか確かめる。失敗に合わせて性質を弱めない。
@@ -36,5 +36,5 @@ uvx --exclude-newer-package pyfltr=false pyfltr run tests/pathlib_sync_links_tes
 対象コードの変更後は、実装と期待値の対応を確認して再実行する。対象のケースがスキップされずに成功してから、追従記録を更新する。
 
 ```bash
-uvx --exclude-newer-package pyfltr=false pyfltr verification-sync --update .claude/skills/sync-link-boundary/SKILL.md
+uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr verification-sync --update .claude/skills/sync-link-boundary/SKILL.md
 ```

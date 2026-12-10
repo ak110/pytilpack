@@ -31,19 +31,19 @@ update-actions:
 	GITHUB_TOKEN=$$(gh auth token) mise exec -- pinact run --update --min-age=1
 
 # pyfltrの呼び出しは推奨ガイドから意図して外れ、公開待機の例外を指定する。
-# グローバルuv設定のexclude-newerは公開直後のpyfltrを除外するが、uvxはpyproject.tomlの[tool.uv]を読まないため、
-# コマンドラインでpyfltrだけを例外にして公開直後のバージョンを使う。
+# グローバルuv設定のexclude-newerは公開直後のpyfltr2を除外するが、uvxはpyproject.tomlの[tool.uv]を読まないため、
+# コマンドラインで配布名pyfltr2だけを例外にして公開直後のバージョンを使う。
 # 推奨ガイドの例に加えて`UV_PYTHON`を外す。pyfltrがPython系ツールを起動する`uv run`は`UV_PYTHON`を読み、
 # 別のバージョンが指定されていると同期済みの仮想環境をそのバージョンで再作成するため（uv 0.13.1で確認）。
 # 外すと`uv run`は`.python-version`が指定するバージョンを選び、`sync`がそろえた仮想環境をそのまま使う。
 
 # フォーマット + 軽量lint（開発時の手動実行用。自動修正あり）
 format: sync
-	env --unset=UV_PYTHON uvx --exclude-newer-package pyfltr=false --from 'pyfltr>=3.34.0' pyfltr fast
+	env --unset=UV_PYTHON uvx --exclude-newer-package pyfltr2=false --from 'pyfltr2>=3.37.0' pyfltr fast
 
 # 全チェック実行（これを通過すればコミット可能）
 test: sync
-	env --unset=UV_PYTHON uvx --exclude-newer-package pyfltr=false --from 'pyfltr>=3.34.0' pyfltr run
+	env --unset=UV_PYTHON uvx --exclude-newer-package pyfltr2=false --from 'pyfltr2>=3.37.0' pyfltr run
 
 docs:
 	uv run mkdocs serve
