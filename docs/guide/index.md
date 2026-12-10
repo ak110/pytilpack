@@ -6,35 +6,86 @@ description: pytilpackのインストール方法、extrasの一覧、モジュ�
 
 ## インストール
 
+`pytilpack2` はPyPIで指定する配布名で、Pythonのimport名とCLI名は引き続き `pytilpack` である。
+[PyPIで利用する版のファイル](https://pypi.org/project/pytilpack2/#files)を確認する。
+新配布はPython 3.12以上、4.0未満が対象である。使う環境のPythonや依存関係が要件を満たし、必要なextrasも導入できることを確かめる。
+新配布を取得できない場合や、使う環境に導入できない場合は、既存の環境を変更しない。新規に導入する場合も[旧公開版](https://pypi.org/project/pytilpack/)（`pip install pytilpack`）を使う。
+
+### 新規の環境に新配布を導入する
+
+以下のインストール例は新配布を導入できる場合に使う。
+
 標準ライブラリ用の支援と、ベース依存を使うモジュールを導入する:
 
 コア依存: `beautifulsoup4`、`httpx`、`mcp`、`werkzeug`（Windowsでは`tzdata`も導入する）。
 
 ```bash
-pip install pytilpack
+pip install pytilpack2
 ```
 
 各モジュールが必要とするライブラリはextrasで追加インストールする:
 
 ```bash
-pip install pytilpack[all]       # 全モジュール
-pip install pytilpack[fastapi]   # pytilpack.fastapi 用
-pip install pytilpack[flask]     # pytilpack.flask 用
+pip install 'pytilpack2[all]'       # 全モジュール
+pip install 'pytilpack2[fastapi]'   # pytilpack.fastapi 用
+pip install 'pytilpack2[flask]'     # pytilpack.flask 用
 # ...
 ```
 
 Python 3.15以降では、各モジュールは関数内でだけ使う依存ライブラリを最初の利用時まで読み込まない（lazy import）。
 このため必要なextrasが未導入の場合、`ImportError`がモジュールのimport時ではなく該当機能の初回呼び出し時に発生することがある。
 
+### 同じ環境をpipで切り替える
+
+旧配布を外す前に、同じPythonを使う別の環境などで新配布と必要なextrasを導入できることを確かめる。
+その後、旧配布が入っている環境で `pip uninstall pytilpack` を実行する。
+旧配布を外した環境に新配布を導入する。新旧の配布を同じ環境に入れない。
+
+### 依存宣言やロックファイルで管理する環境を切り替える
+
+新配布を導入できることを確かめ、依存宣言の `pytilpack` を、必要なextrasとバージョン範囲を確認して `pytilpack2` に置き換える。
+ロックファイルがあれば利用中のツールで更新する。依存解決が通ってから環境を再構築し、旧配布が残っていないことを確認する。
+既存環境から先に旧配布をアンインストールする必要はない。
+
+### CLIを一時実行する
+
+`uvx`は既存のプロジェクト環境とは別の環境を使う。
+新配布を取得できる場合は次の例のように取得元を指定する。既存環境のアンインストールは不要。
+
 `uvx`でCLIを使う場合、サブコマンドが要求するextrasを`--from`で明示する:
 
 ```bash
-uvx pytilpack mcp
-uvx --from='pytilpack[sqlalchemy]' pytilpack wait-for-db-connection 'sqlite:///:memory:'
+uvx --from pytilpack2 pytilpack mcp
+uvx --from='pytilpack2[sqlalchemy]' pytilpack wait-for-db-connection 'sqlite:///:memory:'
 ```
 
 SQLiteの標準ドライバ以外は、URIに対応するDBドライバも同じ環境へ導入する。
 導入例は[CLIコマンドのDB接続待機](cli.md#pytilpack-wait-for-db-connection)を参照。
+
+## 配布物の来歴を検証する
+
+この節は新配布 `pytilpack2` で公開済みの版が対象であり、旧配布 `pytilpack` の過去版は対象外。
+
+[PyPIのDownload files](https://pypi.org/project/pytilpack2/#files)から、
+確認したい版のwheelとsdistを取得する。GitHub CLIを `gh auth login` または `GH_TOKEN` で認証し、
+`v1.2.3` を対象版のタグに置き換えて、保存したディレクトリで実行する。
+
+```bash
+tag=v1.2.3
+version="${tag#v}"
+(
+    set -e
+    source_sha="$(gh api "repos/ak110/pytilpack/commits/$tag" --jq .sha)"
+    for file in "pytilpack2-$version-py3-none-any.whl" "pytilpack2-$version.tar.gz"; do
+        gh attestation verify "$file" --repo ak110/pytilpack \
+            --signer-workflow ak110/pytilpack/.github/workflows/release.yaml \
+            --source-digest "$source_sha"
+    done
+)
+```
+
+両方の検証が成功すると、期待したワークフローが署名し、記録されたソースコミットが公開タグのコミットと一致することを確認できる。
+一覧は[GitHubの来歴証明](https://github.com/ak110/pytilpack/attestations)、PEP 740の公開証明はPyPIの各ファイル詳細で確認できる。
 
 ## extras一覧
 

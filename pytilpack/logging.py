@@ -111,7 +111,7 @@ def multiprocess_file_handler(
         import filelock  # pylint: disable=import-outside-toplevel
     except ImportError as e:
         raise ImportError(
-            "multiprocess_file_handlerにはfilelockが必要です。`pip install pytilpack[logging]`で導入してください。"
+            "multiprocess_file_handlerにはfilelockが必要です。`pip install pytilpack2[logging]`で導入してください。"
         ) from e
     log_path = pathlib.Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)

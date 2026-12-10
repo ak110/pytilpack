@@ -17,16 +17,23 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  release:
+  # 検収済みのコミットにタグを付けて配布物を構築する。
+  # 公開に使うOIDCトークンの権限は持たせず、構築した配布物はartifactとして公開ジョブへ渡す。
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      tag: ${{ steps.next.outputs.next }}
+      dist_id: ${{ steps.dist.outputs.artifact-id }}
     steps:
       - name: Validate release dispatch
         env:
@@ -117,48 +124,44 @@ jobs:
       - name: Calculate next version
         id: next
         env:
-          BUMP: ${{ github.event.inputs.bump }}
+          BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
 
-          # 再実行時の冪等性: HEAD を指すリリースタグが既にあれば再利用
-          existing_tag="$(git tag --points-at=HEAD | grep -E '^v[0-9]+\.' | head -n1 || true)"
-          if [ -n "${existing_tag}" ]; then
-            echo "Found existing tag ${existing_tag} on HEAD, reusing"
-            echo "next=${existing_tag}" >> "$GITHUB_OUTPUT"
-            exit 0
+          tags="$(git tag --points-at=HEAD --sort=version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+          if [[ "$tags" == *$'\n'* ]]; then
+            echo "起動時のコミットを指す版タグが複数あります。対象を確認してください。" >&2
+            exit 1
           fi
+          if [[ -n "$tags" ]]; then
+            next="$tags"
+          else
+            latest="$(git tag --sort=version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | tail -n1)"
+            IFS='.' read -r major minor patch <<< "${latest#v}"
+            case "$BUMP" in
+              'PATCH') ((++patch));;
+              'MINOR') ((++minor)); patch=0;;
+              'MAJOR') ((++major)); minor=0; patch=0;;
+              *) echo "Unknown bump: '$BUMP'" >&2; exit 1;;
+            esac
+            next="v${major}.${minor}.${patch}"
+          fi
+          echo "next=$next" >> "$GITHUB_OUTPUT"
 
-          # HEAD にタグがなければ、latest からインクリメント
-          latest=$(git tag --sort=version:refname | tail -n1)
-          IFS='.' read -r major minor patch <<< "${latest#v}"
-          case "$BUMP" in
-            'PATCH') ((++patch));;
-            'MINOR') ((++minor)); patch=0;;
-            'MAJOR') ((++major)); minor=0; patch=0;;
-            *) echo "Unknown bump: '$BUMP'" >&2; exit 1;;
-          esac
-          echo "next=v${major}.${minor}.${patch}" >> "$GITHUB_OUTPUT"
-
-      - name: Create tag and push
+      - name: Prepare release tag
         env:
-          NEXT_TAG: ${{ steps.next.outputs.next }}
+          TAG: ${{ steps.next.outputs.next }}
         run: |
           set -euo pipefail
 
-          tag_ref="refs/tags/$NEXT_TAG"
+          tag_ref="refs/tags/$TAG"
           if git show-ref --verify --quiet "$tag_ref"; then
             if [[ "$(git rev-parse --verify "${tag_ref}^{commit}")" != "$GITHUB_SHA" ]]; then
-              echo "既存タグ $NEXT_TAG が起動時のコミットを指していません。" >&2
-              echo "タグは変更せず、参照先のコミットと採番結果を確認してください。" >&2
+              echo "既存タグ $TAG が起動時のコミットを指していません。タグは変更しません。" >&2
               exit 1
             fi
-            echo "起動時のコミットを指す既存タグ $NEXT_TAG を再利用します。"
           else
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git tag -- "$NEXT_TAG"
-            git push origin "$tag_ref"
+            git tag -- "$TAG"
           fi
 
       - name: Install uv
@@ -167,12 +170,122 @@ jobs:
           python-version: "3.15"
           enable-cache: true
 
-      - name: Build and publish to PyPI
+      - name: Build and validate distributions
         env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          TAG: ${{ steps.next.outputs.next }}
         run: |
-          uv build
-          uv publish --check-url=https://pypi.org/simple/
+          set -euo pipefail
+          uv build --out-dir dist
+          uv run --no-project python scripts/check_release_distributions.py dist "${TAG#v}"
+
+      - name: Upload distributions
+        id: dist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ github.run_attempt }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+
+      - name: Push release tag
+        env:
+          TAG: ${{ steps.next.outputs.next }}
+        run: git push origin "refs/tags/$TAG"
+
+      - name: Prune uv cache for CI
+        run: uv cache prune --ci
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pytilpack2/
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download validated distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.dist_id }}
+          path: dist/
+          merge-multiple: true
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: false
+
+      - name: Verify release tag and existing PyPI files
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+          if [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$GITHUB_SHA" ]]; then
+            echo "リモートのタグが起動時のコミットを指していません。公開を中止します。" >&2
+            exit 1
+          fi
+          uv run --no-project python scripts/check_release_distributions.py dist "${TAG#v}" --pypi before
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+          create-storage-record: false
+
+      - name: Generate PEP 740 attestations
+        uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
+        with:
+          paths: dist/*.whl dist/*.tar.gz
+
+      - name: Publish to PyPI
+        run: |
+          set -euo pipefail
+          for file in dist/*.whl dist/*.tar.gz; do
+            if [[ ! -s "$file.publish.attestation" ]]; then
+              echo "公開候補 $file のPEP 740証明がありません。" >&2
+              exit 1
+            fi
+          done
+          uv publish --trusted-publishing=always --check-url=https://pypi.org/simple/ dist/*.whl dist/*.tar.gz
+
+      - name: Verify published distributions
+        run: uv run --no-project python scripts/check_release_distributions.py dist "${TAG#v}" --pypi after
+
+  # PyPIへの公開後にGitHub Releaseを作成する。既存のReleaseに検証方法の案内が無ければ加える。
+  github-release:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Verify release tag
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$GITHUB_SHA" ]]; then
+            echo "公開対象のタグが起動時のコミットを指していないため、Releaseを変更しません。" >&2
+            exit 1
+          fi
 
       - name: Generate release notes
         uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
@@ -182,21 +295,88 @@ jobs:
           OUTPUT: CHANGES.md
 
       - name: Append changelog link
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
-          prev_tag="$(git tag --sort=version:refname | grep -E '^v[0-9]' | tail -2 | head -1)"
+          set -euo pipefail
+          prev_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^")"
           printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
-            "${{ github.repository }}" "${prev_tag}" "${{ steps.next.outputs.next }}" >> CHANGES.md
+            "${{ github.repository }}" "${prev_tag}" "$TAG" >> CHANGES.md
 
-      - name: Create GitHub Release
+      - name: Create GitHub Release with verification instructions
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
-          if gh release view "${{ steps.next.outputs.next }}" >/dev/null 2>&1; then
-            echo "Release ${{ steps.next.outputs.next }} already exists, skipping (no action needed; the existing release is kept)"
-          else
-            gh release create "${{ steps.next.outputs.next }}" \
-              --title="${{ steps.next.outputs.next }}" --notes-file=CHANGES.md
-          fi
+          set -euo pipefail
 
-      - name: Prune uv cache for CI
-        run: uv cache prune --ci
+          version="${TAG#v}"
+          heading="## pytilpack2の配布物の来歴を検証する"
+          instructions="$(cat <<EOF
+          $heading
+
+          この版ではPyPIの新配布名 \`pytilpack2\` を使います。
+          [PyPIのDownload files](https://pypi.org/project/pytilpack2/$version/#files)から
+          \`pytilpack2-$version-py3-none-any.whl\` と \`pytilpack2-$version.tar.gz\` を取得します。
+          \`gh auth login\` または \`GH_TOKEN\` でGitHub CLIを認証してから、
+          保存したディレクトリで次を実行します。
+
+          \`\`\`bash
+          (
+              set -e
+              source_sha="\$(gh api repos/ak110/pytilpack/commits/$TAG --jq .sha)"
+              for file in "pytilpack2-$version-py3-none-any.whl" "pytilpack2-$version.tar.gz"; do
+                  gh attestation verify "\$file" --repo ak110/pytilpack \\
+                      --signer-workflow ak110/pytilpack/.github/workflows/release.yaml \\
+                      --source-digest "\$source_sha"
+              done
+          )
+          \`\`\`
+
+          2ファイルの検証が成功すると、期待するワークフローによる署名と、
+          証明のソースコミットが公開タグのコミットと一致することを確認できます。
+          [GitHubの来歴証明の一覧](https://github.com/ak110/pytilpack/attestations)と
+          PyPIの各ファイル詳細（PEP 740）でも証明を確認できます。
+          EOF
+          )"
+
+          release_json="$RUNNER_TEMP/release.json"
+          status="$(curl --silent --show-error --max-time 30 --output "$release_json" --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
+          case "$status" in
+            200)
+              previous_body="$RUNNER_TEMP/release-body-before.md"
+              if ! jq -erj '
+                if has("body") and .body == null then ""
+                elif (.body | type) == "string" then .body
+                else error("invalid release body")
+                end
+              ' "$release_json" > "$previous_body"; then
+                echo "Release $TAG の本文を取得できません。GitHubで本文を確認して再実行してください。" >&2
+                exit 1
+              fi
+              body="$(cat "$previous_body")"
+              if [[ "$body" == *"$instructions"* ]]; then
+                echo "Release $TAG に検証案内があります。本文は変更しません。"
+                exit 0
+              fi
+              {
+                printf '%s\n\n' "$instructions"
+                cat "$previous_body"
+              } > RELEASE_BODY.md
+              gh release edit "$TAG" --notes-file=RELEASE_BODY.md
+              ;;
+            404)
+              {
+                printf '%s\n\n' "$instructions"
+                cat CHANGES.md
+              } > RELEASE_BODY.md
+              gh release create "$TAG" --title="$TAG" --verify-tag --notes-file=RELEASE_BODY.md
+              ;;
+            *)
+              echo "Release $TAG の確認に失敗しました (HTTP $status)。本文を変更しません。" >&2
+              exit 1
+              ;;
+          esac

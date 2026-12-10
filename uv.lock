@@ -16,7 +16,7 @@ exclude-newer-span = "P1D"
 
 [options.exclude-newer-package]
 pyfltr = false
-pytilpack = false
+pytilpack2 = false
 
 [manifest]
 constraints = [{ name = "mypy", specifier = "!=2.4.0,!=2.4.1" }]
@@ -3071,7 +3071,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pytilpack"
+name = "pytilpack2"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },

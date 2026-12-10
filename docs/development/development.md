@@ -89,7 +89,7 @@ CIは各pushの全件を実行し、選択は手元の検証だけに使う。
 
 3. `override-dependencies`を追加または変更する場合は、逆依存を2つに分類する。
     実行時依存と開発用依存をそれぞれ確認する。
-    `uv tree --locked --universal --no-dev --invert --package <名前>`が`pytilpack`へ到達する場合、
+    `uv tree --locked --universal --no-dev --invert --package <名前>`が`pytilpack2`へ到達する場合、
     到達したパッケージは利用者環境へ波及する実行時依存である。
     到達しない場合は開発用の依存グループ経由でのみ入る依存である。
 
@@ -113,13 +113,13 @@ CIは各pushの全件を実行し、選択は手元の検証だけに使う。
     対応するCLIサブコマンドがある場合は、次の形式で機能別に確認する。
 
     ```bash
-    env --unset=UV_OVERRIDE uvx --no-config --exclude-newer "1 day" --from "pytilpack[<extra名>] @ ." pytilpack <サブコマンド> --help
+    env --unset=UV_OVERRIDE uvx --no-config --exclude-newer "1 day" --from "pytilpack2[<extra名>] @ ." pytilpack <サブコマンド> --help
     ```
 
     対応サブコマンドがない依存の場合は、次の形式で対象extraを導入して共通の処理の流れを検証する。
 
     ```bash
-    env --unset=UV_OVERRIDE uvx --no-config --exclude-newer "1 day" --from "pytilpack[<extra名>] @ ." pytilpack --help
+    env --unset=UV_OVERRIDE uvx --no-config --exclude-newer "1 day" --from "pytilpack2[<extra名>] @ ." pytilpack --help
     ```
 
     開発用の依存グループだけに適用される上書きは観測できない。
@@ -182,6 +182,17 @@ Cairoの無い環境（Windowsなど）でも、`make docs`と`uv run --frozen m
 
 Releaseワークフロー（`release.yaml`）はCIで検収したmasterのコミットの完全なSHAを`expected_sha`で受け取り、起動時のmasterの先端と一致する場合だけ公開する。
 `expected_sha`は必須のため、`bump`だけを渡す起動は失敗する。
+
+構築ジョブは起動時のコミットをタグ付けし、wheelとsdistの配布メタデータを `scripts/check_release_distributions.py` で確認する。
+公開ジョブは、その候補にGitHubの来歴証明とPEP 740の公開証明を付けてから、GitHubの `pypi` environmentでTrusted Publishingを行う。
+PyPIの登録先は新配布 `pytilpack2` である。Trusted PublisherのOwnerに `ak110`、Repositoryに `pytilpack`、
+Workflowに `release.yaml`、Environmentに `pypi` を指定する。初回は[Pending Publisherの登録手順](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)を参照。
+旧配布への登録やAPIトークンは使わない。
+GitHub Releaseの作成・案内の補完は、PyPI上の両ファイルと公開証明の確認後に行う。
+
+公開が一部だけ成功した場合は、元の構築artifactを使える失敗ジョブの再実行を優先する。
+既存ファイルと候補の内容が異なる場合、または既存ファイルの公開証明が確認できない場合は停止する。旧版や別のタグでの公開は行わない。
+利用者としての取得・検証方法は[配布物の来歴を検証する](../guide/index.md)を参照。
 
 通常の公開にはdotfilesの`releaser`コマンドを使う。
 `releaser`はpushとCIの完了を待ち、検収したコミットのSHAを`expected_sha`へ渡して`release.yaml`を起動する。

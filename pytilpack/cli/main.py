@@ -1,7 +1,7 @@
-__lazy_modules__ = ["argparse", "importlib", "logging", "sys", "types"]
+__lazy_modules__ = ["argparse", "importlib.metadata", "logging", "sys", "types"]
 
 import argparse
-import importlib
+import importlib.metadata
 import logging
 import sys
 import types
@@ -29,6 +29,7 @@ def main(sys_args: list[str] | None = None) -> None:
         prog="pytilpack",
         description="pytilpackコマンドラインツール",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {importlib.metadata.version('pytilpack2')}")
     subparsers = parser.add_subparsers(dest="command", help="コマンド")
     for name, module_path, extras in _SUBCOMMANDS:
         _register(subparsers, name, module_path, extras, loaded, unavailable)
@@ -119,12 +120,12 @@ def _die_unavailable(command: str, extras: str | None, exc: ImportError) -> None
     if _is_missing_optional_dep(extras, exc):
         print(
             f"pytilpack {command}: extras [{extras}] が必要です。\n"
-            f"  pip install 'pytilpack[{extras}]'\n"
-            f"  uvx --from 'pytilpack[{extras}]' pytilpack {command}",
+            f"  pip install 'pytilpack2[{extras}]'\n"
+            f"  uvx --from 'pytilpack2[{extras}]' pytilpack {command}",
             file=sys.stderr,
         )
     else:
-        install_target = f"'pytilpack[{extras}]'" if extras is not None else "pytilpack"
+        install_target = f"'pytilpack2[{extras}]'" if extras is not None else "pytilpack2"
         print(
             f"pytilpack {command}: 依存パッケージ {exc.name!r} の読み込みに失敗しました ({type(exc).__name__})。\n"
             "  依存パッケージのバージョンが pytilpack に対応していない可能性があります。\n"

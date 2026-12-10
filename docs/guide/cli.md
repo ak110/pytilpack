@@ -8,15 +8,19 @@ description: pytilpackのCLIコマンドの使い方。
 
 ## uvxから起動する場合
 
-`uvx pytilpack`はベースパッケージのみで起動する。
+次の例はPyPIの新配布 `pytilpack2` を取得できる場合に使う。
+新配布を取得できない場合や利用するPythonで導入できない場合は、既存のCLIをそのまま使うか、[利用者向けガイド](index.md)の旧公開版を導入する。
+`uvx`は別の環境で実行するため、既存の環境から旧配布を外す必要はない。
+`uvx --from pytilpack2 pytilpack`はベースパッケージのみで起動する。
 `mcp`や`fetch`はベース依存で動作するためそのまま実行できる。
 `wait-for-db-connection`や`babel`のように追加依存を必要とするサブコマンドは`--from`で必要なextrasを明示する。
 
 ```bash
-uvx pytilpack mcp
-uvx pytilpack fetch https://example.com/
-uvx --from='pytilpack[sqlalchemy]' pytilpack wait-for-db-connection 'sqlite:///:memory:'
-uvx --from='pytilpack[babel]' pytilpack babel extract .
+uvx --from pytilpack2 pytilpack --version
+uvx --from pytilpack2 pytilpack mcp
+uvx --from pytilpack2 pytilpack fetch https://example.com/
+uvx --from='pytilpack2[sqlalchemy]' pytilpack wait-for-db-connection 'sqlite:///:memory:'
+uvx --from='pytilpack2[babel]' pytilpack babel extract .
 ```
 
 extrasが足りない状態で該当サブコマンドを呼ぶと、必要なextras名を含むエラーメッセージが表示される。
@@ -117,10 +121,15 @@ pytilpack mcp --help
 
 ## `pytilpack babel`
 
-`pytilpack[babel]`を導入し、gettextメッセージの抽出・初期化・更新・コンパイルを行う。
+以下の新配布の例は、`pytilpack2` を使う環境に導入できる場合に使う。
+新配布を導入できない場合は旧環境を変更しない。新規の環境でこの機能に対応する旧公開版を使うなら `pip install 'pytilpack[babel]'` で導入する。
+旧公開版での操作例: `pytilpack babel extract ./src -o messages.pot`。
+既存の環境を新配布へ切り替える場合は[利用者向けガイド](index.md)を先に参照。
+
+`pytilpack2[babel]`を導入し、gettextメッセージの抽出・初期化・更新・コンパイルを行う。
 
 ```bash
-pip install 'pytilpack[babel]'
+pip install 'pytilpack2[babel]'
 pytilpack babel extract ./src -o messages.pot
 pytilpack babel init -l ja -i messages.pot -d locales
 pytilpack babel update -i messages.pot -d locales
@@ -130,11 +139,16 @@ pytilpack babel --help
 
 ## `pytilpack wait-for-db-connection`
 
-`pytilpack[sqlalchemy]`を導入し、指定URIでDB接続が可能になるまで待機する。
+以下の新配布の例は、`pytilpack2` を使う環境に導入できる場合に使う。
+新配布を導入できない場合は旧環境を変更しない。新規の環境でこの機能に対応する旧公開版を使うなら `pip install 'pytilpack[sqlalchemy]'` で導入する。
+旧公開版での操作例: `pytilpack wait-for-db-connection 'sqlite:///:memory:' --timeout=180 --verbose`。
+既存の環境を新配布へ切り替える場合は[利用者向けガイド](index.md)を先に参照。
+
+`pytilpack2[sqlalchemy]`を導入し、指定URIでDB接続が可能になるまで待機する。
 SQLiteの標準ドライバ以外を使う場合は、URIに対応するDBドライバも同じ実行環境へ導入する。
 
 ```bash
-pip install 'pytilpack[sqlalchemy]'
+pip install 'pytilpack2[sqlalchemy]'
 pytilpack wait-for-db-connection 'sqlite:///:memory:' --timeout=180 --verbose
 pytilpack wait-for-db-connection --help
 ```
@@ -145,9 +159,9 @@ pytilpack wait-for-db-connection --help
 たとえば`sqlite+aiosqlite`の場合は次のように`aiosqlite`も導入する。
 
 ```bash
-pip install 'pytilpack[sqlalchemy]' aiosqlite
+pip install 'pytilpack2[sqlalchemy]' aiosqlite
 pytilpack wait-for-db-connection 'sqlite+aiosqlite:///:memory:'
-uvx --from='pytilpack[sqlalchemy]' --with=aiosqlite pytilpack wait-for-db-connection 'sqlite+aiosqlite:///:memory:'
+uvx --from='pytilpack2[sqlalchemy]' --with=aiosqlite pytilpack wait-for-db-connection 'sqlite+aiosqlite:///:memory:'
 ```
 
 `postgresql+asyncpg`の場合は`asyncpg`を導入し、接続先のURIを指定する。

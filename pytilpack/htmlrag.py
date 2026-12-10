@@ -73,7 +73,7 @@ def _process_fetched_response(url: str, status_code: int, content_type: str | No
 
 
 def get_default_user_agent():
-    version = importlib.metadata.version("pytilpack")
+    version = importlib.metadata.version("pytilpack2")
     user_agent = f"pytilpack/{version} (+https://github.com/ak110/pytilpack)"
     return user_agent
 

@@ -10,7 +10,7 @@ description: pytilpackのモジュールの構成と依存、公開APIの方針�
 
 コア依存（`[project.dependencies]`）は最小限に保つ。
 サードパーティライブラリに依存するモジュールはextras（`[project.optional-dependencies]`）で管理する。
-`mcp`の推移的依存は、MCPサーバーを`pip install pytilpack`だけで利用できる状態を保つため受け入れている。
+`mcp`の推移的依存は、MCPサーバーを`pip install pytilpack2`だけで利用できる状態を保つため受け入れている。
 新規依存の追加にはこの判断を流用せず、コア依存の最小化を適用する。
 コアの`pytilpack.datetime`が名前で指定したタイムゾーン（UTCを含む）を使うため、OSにタイムゾーンデータが無いWindowsに限り`tzdata`を導入する。
 

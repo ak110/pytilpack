@@ -145,5 +145,5 @@ jobs:
       - name: 各extra単独とallのimport・asserts・CLIを検証
         run: |
           set -euo pipefail
-          wheel=$(ls dist/pytilpack-*.whl)
+          wheel=$(ls dist/pytilpack2-*.whl)
           uv run --no-project python scripts/check_extras_imports.py "$wheel"

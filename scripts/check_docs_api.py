@@ -52,8 +52,8 @@ def check(root: pathlib.Path) -> list[str]:
     _compare(errors, "docs/guide/cli.md:サブコマンド節", {name for name, _, _ in commands}, headings)
     for name, _, extra in commands:
         section = re.search(rf"^## `pytilpack {re.escape(name)}`.*?(?=^## |\Z)", cli, re.MULTILINE | re.DOTALL)
-        if section and extra and f"pytilpack[{extra}]" not in section[0]:
-            errors.append(f"docs/guide/cli.md:{name}: pytilpack[{extra}]の導入例を記載してください")
+        if section and extra and f"{project['name']}[{extra}]" not in section[0]:
+            errors.append(f"docs/guide/cli.md:{name}: {project['name']}[{extra}]の導入例を記載してください")
     return errors
 
 

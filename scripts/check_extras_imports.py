@@ -83,7 +83,7 @@ def main() -> int:
 
 def _check_extra(wheel: pathlib.Path, extra: str, modules: list[str]) -> list[str]:
     messages: list[str] = []
-    requirement = f"pytilpack[{extra}] @ {wheel.as_uri()}" if extra else wheel.as_uri()
+    requirement = f"pytilpack2[{extra}] @ {wheel.as_uri()}" if extra else wheel.as_uri()
     command = [
         "uv",
         "run",

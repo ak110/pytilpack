@@ -1,5 +1,5 @@
 [project]
-name = "pytilpack"
+name = "pytilpack2"
 dynamic = ["version"]
 description = "Python Utility Pack"
 authors = [{ name = "aki.", email = "aki@tqzh.tk" }]
@@ -168,7 +168,7 @@ default-groups = ["dev"]
 # 2.4.1より新しいバージョンへ解決されmake testが成功したら撤去する。
 constraint-dependencies = ["mypy!=2.4.0,!=2.4.1"]
 exclude-newer = "1 day"
-exclude-newer-package = { pyfltr = false, pytilpack = false }
+exclude-newer-package = { pyfltr = false, pytilpack2 = false }
 
 [build-system]
 requires = ["hatch-vcs", "hatchling"]
@@ -176,6 +176,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.version]
 source = "vcs"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pytilpack"]
 
 [tool.pyfltr]
 pytest-impact-selection = true

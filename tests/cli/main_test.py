@@ -1,4 +1,4 @@
-import importlib
+import importlib.metadata
 import logging
 import subprocess
 import sys
@@ -6,6 +6,13 @@ import sys
 import pytest
 
 import pytilpack.cli.main
+
+
+def test_main_version(capsys) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        pytilpack.cli.main.main(["--version"])
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out == f"pytilpack {importlib.metadata.version('pytilpack2')}\n"
 
 
 def test_main_no_command(capsys) -> None:
@@ -77,7 +84,7 @@ def test_main_missing_extras_exits(capsys, argv: list[str]) -> None:
 
     captured = capsys.readouterr()
     assert "extras [sqlalchemy]" in captured.err
-    assert "pytilpack[sqlalchemy]" in captured.err
+    assert "pytilpack2[sqlalchemy]" in captured.err
     assert "wait-for-db-connection" in captured.err
 
 
@@ -125,7 +132,7 @@ def test_main_help_survives_missing_core_dep(capsys) -> None:
     assert "sync" in captured.out
     details = _help_details(captured.out, "mcp")
     assert "利用不可" in details
-    assert "extras" not in details and "pytilpack[" not in details
+    assert "extras" not in details and "pytilpack2[" not in details
 
 
 @pytest.fixture(name="fake_incompatible_mcp_dependency")
@@ -155,7 +162,7 @@ def test_main_incompatible_core_dep_exits(capsys, argv: list[str]) -> None:
     assert "pytilpack mcp" in captured.err
     assert "mcp.server.mcpserver" in captured.err
     assert "ImportError" in captured.err
-    assert "pip install -U pytilpack" in captured.err
+    assert "pip install -U pytilpack2" in captured.err
     assert "FastMCP_REVIEW_SENTINEL" not in captured.err
     assert "/internal/mcp/_compat.py" not in captured.err
 
@@ -192,7 +199,7 @@ def test_main_incompatible_optional_dep_exits(
     assert "pytilpack babel" in captured.err
     assert "babel.messages.catalog" in captured.err
     assert "ImportError" in captured.err
-    assert "pip install -U 'pytilpack[babel]'" in captured.err
+    assert "pip install -U 'pytilpack2[babel]'" in captured.err
     assert "extras [babel]" not in captured.err
     assert "OPTIONAL_DEP_REVIEW_SENTINEL" not in captured.err
 
@@ -268,7 +275,7 @@ def test_main_wrapped_missing_dep_exits(capsys) -> None:
 
     captured = capsys.readouterr()
     assert "extras [sqlalchemy]" in captured.err
-    assert "pytilpack[sqlalchemy]" in captured.err
+    assert "pytilpack2[sqlalchemy]" in captured.err
 
 
 @pytest.mark.parametrize(
