@@ -19,8 +19,11 @@ AGENTS.mdが指定する`writing-standards`・`review-standards`と該当するr
 
 ## 開発環境の構築手順
 
+`make setup`を実行するシェルで、あらかじめ`mise`と`uv`を呼び出せるようにする。
+`uv`が未導入の場合は、[uvの公式インストール手順](https://docs.astral.sh/uv/getting-started/installation/)から利用するOSの手順を選ぶ。
+
 1. 本リポジトリをcloneする
-2. miseを導入してから、以下を実行する
+2. 以下を順に実行する
 
     ```bash
     mise install
@@ -68,8 +71,8 @@ CIは各pushの全件を実行し、選択は手元の検証だけに使う。
 `pyproject.toml`の`[tool.uv] override-dependencies`による上書きは本リポジトリの依存解決にのみ適用され、
 配布物のメタデータには含まれない。
 上流パッケージの厳密ピンにより依存更新だけでは問題を解消できない場合の上書きによる迂回の採否は、
-`agent-basics:writing-standards`の`references/dependency-management.md`を参照する。
-同スキルでは、利用者環境へ波及する脆弱性は上書きで迂回せず、上流の追従を待つ。
+[`agent-basics:coding-standards`の「バージョン指定と更新」](https://github.com/ak110/dotfiles/blob/master/agent-basics/skills/coding-standards/SKILL.md#バージョン指定と更新)を参照する。
+本リポジトリでは、利用者環境へ波及する脆弱性は上書きで迂回せず、上流の追従を待つ。
 開発時にのみ用いる依存は上書きで迂回してよく、判断の根拠と解除条件をコメントへ残す。
 本リポジトリでの依存の分類と検証は、以下の「依存のバージョン制約を変更する場合の確認手順」に従う。
 `[project.dependencies]`と`[project.optional-dependencies]`が宣言する依存、および
@@ -91,9 +94,10 @@ CIは各pushの全件を実行し、選択は手元の検証だけに使う。
 2. 変更対象パッケージの逆依存を全件確認する。
     `uv tree --locked --universal --invert --package <名前>`で逆依存を列挙し、
     各逆依存がPyPIの`requires_dist`で課す制約を個別に確認する。
-    依存解決は複数制約の連立であり、上限制約を課す逆依存が1件でもあれば、
-    他の逆依存が下限を引き上げても解決は成立しない。
-    単一パッケージのメタデータだけを根拠にバージョンの引き上げ可否を判断しない。
+    変更後のバージョン指定と、対象環境で適用されるすべての逆依存の制約を同時に満たす候補があるかを確認する。
+    制約の共通範囲が空なら、その組み合わせでは解決できない。
+    共通範囲があっても、適合する配布バージョンを取得できなかったり、対象環境やほかの依存条件を満たせなかったりする場合がある。
+    実際に依存を解決できるかは、後続の手順で確かめる。
 
 3. `override-dependencies`を追加または変更する場合は、逆依存を2つに分類する。
     実行時依存と開発用依存をそれぞれ確認する。
