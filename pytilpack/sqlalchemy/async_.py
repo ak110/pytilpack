@@ -310,6 +310,6 @@ async def await_for_connection(url: str, timeout: float = 180.0) -> None:
 async def asafe_close(session: sqlalchemy.ext.asyncio.AsyncSession, log_level: int | None = logging.DEBUG):
     try:
         await asyncio.shield(session.close())
-    except Exception:
+    except Exception as e:
         if log_level is not None:
-            logger.log(log_level, "セッションクローズ失敗", exc_info=True)
+            logger.log(log_level, "セッションクローズ失敗: %s", type(e).__name__)

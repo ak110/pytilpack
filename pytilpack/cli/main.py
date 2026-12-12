@@ -1,10 +1,12 @@
-__lazy_modules__ = ["argparse", "importlib.metadata", "logging", "sys", "types"]
+__lazy_modules__ = ["argparse", "importlib.metadata", "logging", "pytilpack.logging", "sys", "types"]
 
 import argparse
 import importlib.metadata
 import logging
 import sys
 import types
+
+import pytilpack.logging
 
 logger = logging.getLogger(__name__)
 
@@ -52,10 +54,13 @@ def main(sys_args: list[str] | None = None) -> None:
         )
         sys.exit(1)
 
-    logging.basicConfig(
-        level=logging.DEBUG if getattr(args, "verbose", False) else logging.INFO,
-        format="[%(levelname)-5s] %(message)s",
-    )
+    level = logging.DEBUG if getattr(args, "verbose", False) else logging.INFO
+    if args.command == "mcp":
+        for name in ("httpx", "httpcore"):
+            logging.getLogger(name).setLevel(logging.WARNING)
+        logging.basicConfig(level=level, handlers=[pytilpack.logging.stream_handler(level=None)])
+    else:
+        logging.basicConfig(level=level, format="[%(levelname)-5s] %(message)s")
 
     if args.command in unavailable:
         _die_unavailable(args.command, *unavailable[args.command])

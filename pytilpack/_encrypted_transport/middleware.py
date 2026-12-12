@@ -430,9 +430,7 @@ def _fix_cookie(value: bytes, request_path: str, transport_path: str) -> bytes:
         cookie_path = default_cookie_path(request_path)
         text = f"{text}; Path={cookie_path}"
     if not cookie_path_matches(cookie_path, transport_path):
-        name = text.split("=", 1)[0].strip()
         logger.warning(
-            f"Cookie {name!r} のPath={cookie_path!r}は受付パス {transport_path!r} を含まないため、以後の要求で送られない。"
-            "CookieのPathをURLの前置き（無ければ/）にする"
+            "CookieのPathが受付パスを含まないため、以後の要求で送られない。CookieのPathをURLの前置き（無ければ/）にする"
         )
     return text.encode("latin-1")

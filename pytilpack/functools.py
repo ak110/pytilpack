@@ -84,7 +84,7 @@ class _RetryState:
                 raise exc
         if self.retry_after_total >= cfg.total_delay:
             raise exc
-        logger.log(cfg.loglevel, "%s: %s (retry %d/%d)", name, exc, self.attempt, cfg.max_retries)
+        logger.log(cfg.loglevel, "%s: %s (retry %d/%d)", name, type(exc).__name__, self.attempt, cfg.max_retries)
         self.retry_after = pytilpack.http.get_retry_after_from_exception(exc)
         if self.retry_after is not None:
             logger.log(cfg.loglevel, "Retry-After: %.1f", self.retry_after)

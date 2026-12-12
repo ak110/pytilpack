@@ -319,9 +319,9 @@ def safe_close(
 ):
     try:
         session.close()
-    except Exception:
+    except Exception as e:
         if log_level is not None:
-            logger.log(log_level, "セッションクローズ失敗", exc_info=True)
+            logger.log(log_level, "セッションクローズ失敗: %s", type(e).__name__)
 
 
 def run_sync_with_session[**P, R](

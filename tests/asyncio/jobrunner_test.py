@@ -111,7 +111,8 @@ async def test_job_state_owned_by_runner(outcome: pytilpack.asyncio.JobStatus, c
         assert job.status == outcome
         assert pending.status == "waiting" and not pending.started.is_set()
         assert not runner.running and not runner.tasks
-        assert "notification failed" in caplog.text
+        assert f"{outcome}通知エラー" in caplog.text
+        assert "notification failed" not in caplog.text
     finally:
         job.finish.set()
         task.cancel()

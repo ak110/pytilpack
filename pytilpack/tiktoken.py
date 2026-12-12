@@ -33,7 +33,7 @@ def get_encoding_for_model(model_name: str) -> tiktoken.Encoding:
         encoding = tiktoken.encoding_for_model(model_name)
     except KeyError:
         logger.warning(
-            f"model '{model_name}' not found. Using o200k_base encoding and continuing."
+            "Model not found. Using o200k_base encoding and continuing."
             " No action is needed if the approximation is acceptable; otherwise pass a model name known to tiktoken."
         )
         encoding = tiktoken.get_encoding("o200k_base")
@@ -168,7 +168,7 @@ def num_tokens_for_tools(
     for tool in tools:
         if tool.get("type") != "function":
             logger.warning(
-                f"Tool type {tool.get('type')} is not supported. Only 'function' type is supported."
+                "Unsupported tool type. Only 'function' type is supported."
                 " Excluded this tool from the token count and continued."
             )
             continue
@@ -200,10 +200,9 @@ def num_tokens_for_tools(
                             num_tokens += len(encoding.encode(item))
 
         except Exception:
-            logger.exception(
+            logger.error(
                 "Failed to calculate tokens from tools. Excluded the rest of this tool from the token count and continued;"
                 " check that the tool definition follows the function tool schema.",
-                exc_info=True,
             )
     num_tokens += func_end
 

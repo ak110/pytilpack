@@ -52,7 +52,7 @@ def describe_table(
     try:
         class_field_comments = pytilpack.python.class_field_comments(orm_class)
     except Exception as e:
-        logger.warning(f"クラスフィールドコメント取得失敗: {e}。コメント欄を空にして処理を続ける（対応不要）")
+        logger.warning(f"クラスフィールドコメント取得失敗: {type(e).__name__}。コメント欄を空にして処理を続ける（対応不要）")
         class_field_comments = {}
 
     headers = ["Field", "Type", "Null", "Key", "Default", "Extra", "Comment"]

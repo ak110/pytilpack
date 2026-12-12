@@ -83,3 +83,20 @@ async def test_run_response_time(monkeypatch: pytest.MonkeyPatch) -> None:
     assert details is not None
     assert details["slow"]["response_time_ms"] == 125
     assert details["fast"]["response_time_ms"] == 15
+
+
+@pytest.mark.asyncio
+async def test_checked_local_time_and_failure_log(caplog: pytest.LogCaptureFixture) -> None:
+    result = await pytilpack.healthcheck.run([])
+    assert dt.datetime.fromisoformat(result["checked"]).utcoffset() is not None
+
+    now = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+    checks = [pytilpack.healthcheck.make_entry("db", mock_fail_check)]
+    result = await pytilpack.healthcheck.run(checks, output_details=False, now=now, start_time=now - dt.timedelta(hours=1))
+    checked = dt.datetime.fromisoformat(result["checked"])
+    assert checked == now
+    assert checked.utcoffset() == now.astimezone().utcoffset()
+    assert result["uptime"] == "1:00:00"
+    assert "db" in caplog.text
+    assert "ValueError" in caplog.text
+    assert "テストエラー" not in caplog.text

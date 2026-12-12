@@ -90,7 +90,7 @@ def _create_server() -> MCPServer:
             )
         except Exception as e:
             message = (
-                f"URL {url} の取得中にエラーが発生しました: {e}。"
+                f"URLの取得に失敗しました（{type(e).__name__}）。"
                 "URLとアクセス可否を確かめて再試行するか、no_verify・accept・user_agentの指定を見直す"
             )
             logger.error(message)

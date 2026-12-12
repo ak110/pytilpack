@@ -355,8 +355,9 @@ def test_prefix_pinner_initialize_applies_static_prefix(prefix_pinner_fixture: _
     pinner.pin("/other")
     assert applied == ["/static"]
     assert len(warned) == 1
-    assert "/static" in warned[0]
-    assert "/other" in warned[0]
+    assert "X-Forwarded-Prefix" in warned[0]
+    assert "/static" not in warned[0]
+    assert "/other" not in warned[0]
 
 
 def test_prefix_pinner_initialize_invalid_static_prefix_raises(prefix_pinner_fixture: _PrefixPinnerFixture) -> None:
@@ -395,5 +396,6 @@ def test_prefix_pinner_pin_second_call_different_value_warns(prefix_pinner_fixtu
     pinner.pin("/other")
     assert applied == ["/app"]
     assert len(warned) == 1
-    assert "/app" in warned[0]
-    assert "/other" in warned[0]
+    assert "X-Forwarded-Prefix" in warned[0]
+    assert "/app" not in warned[0]
+    assert "/other" not in warned[0]

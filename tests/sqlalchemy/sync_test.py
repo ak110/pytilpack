@@ -289,7 +289,8 @@ def test_safe_close_suppresses_close_error(caplog: pytest.LogCaptureFixture, log
     with unittest.mock.patch.object(session, "close", close):
         pytilpack.sqlalchemy.safe_close(session, log_level=log_level)
     close.assert_called_once_with()
-    assert [record.levelno for record in caplog.records if "close failed" in str(record.exc_info)] == (
+    assert "close failed" not in caplog.text
+    assert [record.levelno for record in caplog.records if "セッションクローズ失敗" in record.message] == (
         [] if log_level is None else [log_level]
     )
 

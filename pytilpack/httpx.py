@@ -75,9 +75,7 @@ async def arequest_with_retry(
         if retry_after is None:
             backoff.advance()
         logger.info(
-            "arequest_with_retry: %s %s (retry %d/%d)",
-            method,
-            url,
+            "arequest_with_retry: HTTP 429 (retry %d/%d)",
             attempt,
             max_retries,
         )

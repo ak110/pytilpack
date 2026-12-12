@@ -85,7 +85,7 @@ def set_max_concurrency(app: quart.Quart, max_concurrency: int, timeout: float |
                 await asyncio.wait_for(sem.acquire(), timeout=to)
         except TimeoutError:
             logger.warning(
-                f"Concurrency limit reached, aborting request with 503: {quart.request.path}."
+                "Concurrency limit reached, aborting request with 503."
                 " No action is needed for occasional bursts; if this persists, raise max_concurrency or timeout"
                 " of set_max_concurrency()."
             )

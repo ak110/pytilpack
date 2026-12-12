@@ -57,16 +57,29 @@ def clear_exception_history() -> None:
     _exception_history.clear()
 
 
+_DEFAULT_FORMAT = "%(asctime)s [%(levelname)-5s] %(name)s: %(message)s"
+
+
+class _LocalFormatter(logging.Formatter):
+    @typing.override
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
+        return dt.datetime.fromtimestamp(record.created, dt.UTC).astimezone().isoformat(timespec="milliseconds")
+
+
+def _formatter(format: str) -> logging.Formatter:
+    return _LocalFormatter(format) if format == _DEFAULT_FORMAT else logging.Formatter(format)
+
+
 def stream_handler(
     stream: io.TextIOBase | None = None,
     level: int | None = logging.INFO,
-    format: str | None = "[%(levelname)-5s] %(message)s",
+    format: str | None = _DEFAULT_FORMAT,
 ) -> logging.Handler:
     handler = logging.StreamHandler(stream)
     if level is not None:
         handler.setLevel(level)
     if format is not None:
-        handler.setFormatter(logging.Formatter(format))
+        handler.setFormatter(_formatter(format))
     return handler
 
 
@@ -75,7 +88,7 @@ def file_handler(
     mode: str = "w",
     encoding: str = "utf-8",
     level: int | None = logging.DEBUG,
-    format: str | None = "[%(levelname)-5s] %(message)s",
+    format: str | None = _DEFAULT_FORMAT,
     max_bytes: int | None = None,
     when: str | None = None,
     backup_count: int = 5,
@@ -95,7 +108,7 @@ def file_handler(
     if level is not None:
         handler.setLevel(level)
     if format is not None:
-        handler.setFormatter(logging.Formatter(format))
+        handler.setFormatter(_formatter(format))
     return handler
 
 
@@ -105,7 +118,7 @@ def multiprocess_file_handler(
     backup_count: int = 5,
     encoding: str = "utf-8",
     level: int | None = logging.DEBUG,
-    format: str | None = "[%(levelname)-5s] %(message)s",
+    format: str | None = _DEFAULT_FORMAT,
 ) -> logging.Handler:
     try:
         import filelock  # pylint: disable=import-outside-toplevel
@@ -125,7 +138,7 @@ def multiprocess_file_handler(
     if level is not None:
         handler.setLevel(level)
     if format is not None:
-        handler.setFormatter(logging.Formatter(format))
+        handler.setFormatter(_formatter(format))
     return handler
 
 
@@ -193,7 +206,7 @@ def exception_with_dedup(
         if is_exception
         else ["str", str(exc), msg]
     )
-    raw = json.dumps(parts)
+    raw = json.dumps([now.utcoffset() is None, *parts])
     fingerprint = hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     last = _exception_history.get(fingerprint)
@@ -205,11 +218,10 @@ def exception_with_dedup(
         count_expired = dedup_count is not None and count + 1 >= dedup_count
         should_warn = time_expired or count_expired
 
+    if is_exception:
+        msg = f"{msg} ({type(exc).__name__})"
     if should_warn:
-        if is_exception:
-            logger.warning(msg, exc_info=True)
-        else:
-            logger.warning(msg)
+        logger.warning(msg)
         _exception_history[fingerprint] = (now, 0)
     else:
         logger.info(msg)
@@ -273,7 +285,7 @@ def jsonify(
         separators = None if indent is not None else (",", ":")
         result = json.dumps(data, ensure_ascii=False, indent=indent, separators=separators, default=_json_default)
     except Exception:
-        _logger.warning("jsonify失敗。repr()の文字列を返して処理を続ける（対応不要）", exc_info=True)
+        _logger.warning("jsonify失敗。repr()の文字列を返して処理を続ける（対応不要）")
         return repr(data)
 
     if indent is None:

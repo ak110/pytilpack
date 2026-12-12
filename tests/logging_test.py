@@ -34,8 +34,12 @@ def test_logging(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture) -> None:
         logger.info("info")
         logger.warning("warning")
 
-        assert (tmp_path / "test.log").read_text(encoding="utf-8") == "[DEBUG] debug\n[INFO ] info\n[WARNING] warning\n"
-        assert capsys.readouterr().err == "[INFO ] info\n[WARNING] warning\n"
+        lines = (tmp_path / "test.log").read_text(encoding="utf-8").splitlines()
+        assert capsys.readouterr().err.splitlines() == lines[1:]
+        for line, level in zip(lines, ["DEBUG", "INFO", "WARNING"], strict=True):
+            timestamp, message = line.split(" ", 1)
+            assert dt.datetime.fromisoformat(timestamp).utcoffset() is not None
+            assert message == f"[{level:<5}] {__name__}: {level.lower()}"
     finally:
         for handler in logger.handlers[:]:
             logger.removeHandler(handler)
@@ -73,8 +77,8 @@ def test_exception_with_dedup(caplog: pytest.LogCaptureFixture) -> None:
 
     assert len(caplog.records) == 1
     assert caplog.records[0].levelname == "WARNING"
-    assert caplog.records[0].message == "テストエラー"
-    assert caplog.records[0].exc_info is not None
+    assert caplog.records[0].message == "テストエラー (ValueError)"
+    assert caplog.records[0].exc_info is None
 
     caplog.clear()
 
@@ -84,7 +88,7 @@ def test_exception_with_dedup(caplog: pytest.LogCaptureFixture) -> None:
 
     assert len(caplog.records) == 1
     assert caplog.records[0].levelname == "INFO"
-    assert caplog.records[0].message == "テストエラー"
+    assert caplog.records[0].message == "テストエラー (ValueError)"
     assert caplog.records[0].exc_info is None
 
     caplog.clear()
@@ -95,8 +99,8 @@ def test_exception_with_dedup(caplog: pytest.LogCaptureFixture) -> None:
 
     assert len(caplog.records) == 1
     assert caplog.records[0].levelname == "WARNING"
-    assert caplog.records[0].message == "テストエラー"
-    assert caplog.records[0].exc_info is not None
+    assert caplog.records[0].message == "テストエラー (ValueError)"
+    assert caplog.records[0].exc_info is None
 
     caplog.clear()
 
@@ -106,8 +110,8 @@ def test_exception_with_dedup(caplog: pytest.LogCaptureFixture) -> None:
 
     assert len(caplog.records) == 1
     assert caplog.records[0].levelname == "WARNING"
-    assert caplog.records[0].message == "テストエラー"
-    assert caplog.records[0].exc_info is not None
+    assert caplog.records[0].message == "テストエラー (RuntimeError)"
+    assert caplog.records[0].exc_info is None
 
     caplog.clear()
 
@@ -116,8 +120,8 @@ def test_exception_with_dedup(caplog: pytest.LogCaptureFixture) -> None:
 
     assert len(caplog.records) == 1
     assert caplog.records[0].levelname == "WARNING"
-    assert caplog.records[0].message == "別のテストエラー"
-    assert caplog.records[0].exc_info is not None
+    assert caplog.records[0].message == "別のテストエラー (ValueError)"
+    assert caplog.records[0].exc_info is None
 
     caplog.clear()
 
@@ -126,8 +130,8 @@ def test_exception_with_dedup(caplog: pytest.LogCaptureFixture) -> None:
 
     assert len(caplog.records) == 1
     assert caplog.records[0].levelname == "WARNING"
-    assert caplog.records[0].message == "Unhandled exception occurred"
-    assert caplog.records[0].exc_info is not None
+    assert caplog.records[0].message == "Unhandled exception occurred (ValueError)"
+    assert caplog.records[0].exc_info is None
 
 
 def test_exception_with_dedup_str(caplog: pytest.LogCaptureFixture) -> None:
@@ -265,10 +269,7 @@ def _assert_second_call_warns(
         pytilpack.logging.exception_with_dedup(logger, first[0], msg=first[1], now=now)
         pytilpack.logging.exception_with_dedup(logger, second[0], msg=second[1], now=now)
     assert [r.levelname for r in caplog.records] == ["WARNING", "WARNING"]
-    if isinstance(second[0], BaseException):
-        assert caplog.records[-1].exc_info is not None
-    else:
-        assert caplog.records[-1].exc_info is None
+    assert all(record.exc_info is None for record in caplog.records)
 
 
 def test_exception_with_dedup_distinguishes_exception_and_str(caplog: pytest.LogCaptureFixture) -> None:
@@ -669,3 +670,23 @@ def test_multiprocess_file_handler_failure(tmp_path: pathlib.Path, monkeypatch: 
         lock.release()
     finally:
         handler.close()
+
+
+def test_event_time_and_custom_format() -> None:
+    event = dt.datetime(2024, 7, 1, 17, 30, tzinfo=dt.UTC)
+    record = logging.makeLogRecord({"created": event.timestamp(), "msg": "event", "name": "service"})
+    output = io.StringIO()
+    pytilpack.logging.stream_handler(output).handle(record)
+    checked = dt.datetime.fromisoformat(output.getvalue().split(" ", 1)[0])
+    assert checked == event
+    assert checked.utcoffset() == event.astimezone().utcoffset()
+    assert pytilpack.logging.stream_handler(format="%(message)s").format(record) == "event"
+
+
+def test_jsonify_preserves_supplied_times() -> None:
+    values = [dt.datetime(2024, 1, 1, tzinfo=dt.UTC), dt.date(2024, 1, 1), dt.datetime(2024, 1, 1)]
+    assert json.loads(pytilpack.logging.jsonify(values)) == [
+        "2024-01-01T00:00:00.000+00:00",
+        "2024-01-01",
+        "2024-01-01T00:00:00.000",
+    ]

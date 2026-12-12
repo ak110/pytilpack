@@ -33,7 +33,7 @@ def fetch_url(
         try:
             result = _sites.fetch(url, user_agent=user_agent, verify=not no_verify, clean_html=_clean_fetched_html)
         except Exception as e:
-            logger.warning("URL %s の専用の取得に失敗したため、通常の取得に戻る: %s: %s", url, type(e).__name__, e)
+            logger.warning("専用の取得に失敗したため、通常の取得に戻る: %s", type(e).__name__)
             result = None
         if result is not None:
             return result

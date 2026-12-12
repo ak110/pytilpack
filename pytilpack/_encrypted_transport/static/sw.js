@@ -477,11 +477,11 @@
     const ja = (self.navigator.language || "").startsWith("ja");
     const title = ja ? "ページを表示できません" : "This page cannot be displayed";
     const message = ja
-      ? "サーバーとの暗号化した通信に失敗しました。再読み込みを押すと、通信を準備し直してページを読み直します（読み直すURLは暗号化されません）。"
-      : "The encrypted connection to the server failed. Press Reload to set up the connection again and reload the page (the URL is sent unencrypted).";
+      ? "サーバーとの暗号化した通信に失敗しました。再読み込みすると、URLは暗号化されずに送信されます。"
+      : "The encrypted connection to the server failed. If you reload, the URL is sent unencrypted.";
     const label = ja ? "再読み込み" : "Reload";
     const scope = JSON.stringify(SCOPE).replace(/</g, "\\u003c");
-    const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body><h1>${title}</h1><p>${message}</p><button id="pytilpack-transport-reload" type="button">${label}</button><script>
+    const html = `<!doctype html><html lang="${ja ? "ja" : "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body><p>${message}</p><button id="pytilpack-transport-reload" type="button" style="font:inherit;min-height:44px">${label}</button><script>
 document.getElementById("pytilpack-transport-reload").addEventListener("click", async () => {
   const registration = await navigator.serviceWorker.getRegistration(${scope});
   if (registration) await registration.unregister();
@@ -520,8 +520,8 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
       if (request.mode !== "navigate" || response.body === null) return response;
       const body = await response.arrayBuffer();
       return new Response(body, { status: response.status, headers: response.headers });
-    } catch (error) {
-      console.warn("pytilpack transport:", error);
+    } catch {
+      console.warn("pytilpack transport: encrypted request failed");
       return request.mode === "navigate" ? errorPage() : Response.error();
     }
   }

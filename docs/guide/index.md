@@ -124,6 +124,20 @@ import pytilpack.xxx
 
 一部はCLIもある。詳細は[CLIコマンド](cli.md)を参照。
 
+### 常駐処理のログを調べる
+
+`pytilpack.logging`の`stream_handler`、`file_handler`、`multiprocess_file_handler`に書式を指定しないと、時差付きの現地時刻、重大度、ロガー名、メッセージを出力する。
+対象の時間帯から`WARNING`や`ERROR`を抽出し、ロガー名とメッセージごとに記録をまとめる。
+以前の書式が必要なら`format="[%(levelname)-5s] %(message)s"`を指定する。
+`exception_with_dedup`は例外の本文やトレースバックを出力しない。自分で渡す処理名やメッセージには秘匿値を含めない。
+
+`pytilpack.healthcheck.run`はチェックに失敗すると、`pytilpack.healthcheck`に最初の失敗を`WARNING`、重複を抑えている間の同じ失敗を`INFO`で記録する。
+ロガーとハンドラーの両方で`INFO`以上を保存し、チェック名と例外の種類ごとに失敗の合計を数える。
+重複の判定には例外の本文も使うが、ログには残さない。表示が同じでも、原因が同じとは限らない。
+結果の`checked`には時差付きの現地時刻が入る。
+時差のない`now`を渡した場合は時差を補わない。
+ヘルスチェックの結果に例外の詳細を含めたくない場合は`output_details=False`を指定する。
+
 ## モジュール一覧
 
 APIの詳細は[ソースコード](https://github.com/ak110/pytilpack/tree/master/pytilpack)を読む。

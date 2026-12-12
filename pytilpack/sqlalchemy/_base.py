@@ -174,7 +174,7 @@ class _WaitForConnectionState:
     def on_failure(self, exc: BaseException) -> float:
         if not self.failed:
             self.failed = True
-            logger.info(f"DB接続待機中 . . . (URL: {self.url})")
+            logger.info("DB接続待機中 . . .")
         remain_time = self.timeout - (time.time() - self.start_time)
         if remain_time <= 0:
             raise RuntimeError(

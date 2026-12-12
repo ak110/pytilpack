@@ -1,4 +1,4 @@
-__lazy_modules__ = ["copy", "hypercorn.typing", "logging", "pytilpack.web", "quart", "quart_auth", "typing"]
+__lazy_modules__ = ["copy", "hypercorn.typing", "logging", "pytilpack", "pytilpack.web", "quart", "quart_auth", "typing"]
 
 import copy
 import logging
@@ -9,6 +9,7 @@ import quart
 import quart_auth
 
 import pytilpack.web
+from pytilpack import _proxy
 
 __all__ = ["ProxyFix"]
 
@@ -68,20 +69,8 @@ class ProxyFix:
 
             forwarded_host = self._get_trusted_value(b"x-forwarded-host", headers, self._x_host)
             if forwarded_host:
-                validated_host = pytilpack.web.validate_forwarded_host(forwarded_host)
-                if validated_host is None:
-                    logger.warning(
-                        f"X-Forwarded-Hostに不正な値が含まれています: {forwarded_host!r}。"
-                        "このヘッダーを無視して処理を続ける。プロキシが送るX-Forwarded-Hostの設定を見直す"
-                    )
-                elif self.trusted_hosts is not None and not pytilpack.web.is_host_in_trusted(
-                    validated_host, self.trusted_hosts
-                ):
-                    logger.warning(
-                        f"X-Forwarded-Hostが許可リスト外です: {validated_host!r}。"
-                        "このヘッダーを無視して処理を続ける。正当なホストならProxyFixのtrusted_hostsへ追加する"
-                    )
-                else:
+                validated_host = _proxy.trusted_host(forwarded_host, self.trusted_hosts, logger)
+                if validated_host is not None:
                     host_val = validated_host
                     host, port = host_val, None
                     if ":" in host_val and not host_val.startswith("["):
@@ -109,7 +98,7 @@ class ProxyFix:
                 prefix = pytilpack.web.validate_forwarded_prefix(forwarded_prefix)
                 if prefix is None:
                     logger.warning(
-                        f"X-Forwarded-Prefixに不正な値が含まれています: {forwarded_prefix!r}。"
+                        "X-Forwarded-Prefixに不正な値が含まれています。"
                         "このヘッダーを無視して処理を続ける。プロキシが送るX-Forwarded-Prefixの設定を見直す"
                     )
                 else:

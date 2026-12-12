@@ -45,18 +45,21 @@ def _assert_fetch_result(result: mcp.types.CallToolResult) -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_stdio_fetch_url(page_url: str) -> None:
+async def test_mcp_stdio_fetch_url(page_url: str, tmp_path: pathlib.Path) -> None:
     params = mcp.client.stdio.StdioServerParameters(
         command=sys.executable,
         args=["-m", "pytilpack.cli.main", "mcp", "--transport", "stdio"],
         cwd=pathlib.Path(__file__).parents[2],
     )
     async with contextlib.AsyncExitStack() as stack:
-        read_stream, write_stream = await stack.enter_async_context(mcp.client.stdio.stdio_client(params))
+        log = tmp_path / "mcp.log"
+        stderr = stack.enter_context(log.open("w", encoding="utf-8"))
+        read_stream, write_stream = await stack.enter_async_context(mcp.client.stdio.stdio_client(params, errlog=stderr))
         session = await stack.enter_async_context(mcp.ClientSession(read_stream, write_stream))
         await session.initialize()
-        result = await session.call_tool("fetch_url", {"url": page_url})
+        result = await session.call_tool("fetch_url", {"url": page_url + "?token=private-query"})
     _assert_fetch_result(result)
+    assert b"private-query" not in log.read_bytes()
 
 
 @pytest.mark.asyncio

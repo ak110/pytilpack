@@ -6,7 +6,6 @@ __lazy_modules__ = [
     "email.utils",
     "http",
     "json",
-    "logging",
     "re",
     "sys",
     "typing",
@@ -22,7 +21,6 @@ import datetime as dt
 import email.utils
 import http
 import json
-import logging
 import re
 import sys
 import typing
@@ -30,8 +28,6 @@ import urllib.parse
 
 import werkzeug.datastructures
 import werkzeug.http
-
-logger = logging.getLogger(__name__)
 
 PROBLEM_JSON_CONTENT_TYPE = "application/problem+json"
 
@@ -203,9 +199,7 @@ def get_status_code_from_exception(exc: Exception) -> int | None:
 
 def get_retry_after_from_exception(exc: Exception) -> float | None:
     if (headers := _exception_headers(exc)) is not None:
-        retry_after_header = headers.get("Retry-After")
-        logger.info(f"Retry-After: {retry_after_header}")
-        return get_retry_after(retry_after_header)
+        return get_retry_after(headers.get("Retry-After"))
     return None
 
 

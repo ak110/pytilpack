@@ -97,7 +97,6 @@ class JobRunner(metaclass=abc.ABCMeta):
         except Exception:
             logger.warning(
                 "ジョブ取得エラー。次回のポーリングで取得し直して処理を続ける。繰り返す場合はpoll()の実装と取得元の状態を確かめる",
-                exc_info=True,
             )
             return None
 
@@ -112,8 +111,7 @@ class JobRunner(metaclass=abc.ABCMeta):
                 raise
             except Exception:
                 logger.warning(
-                    "ジョブ実行エラー。on_errored()を呼び出して処理を続ける。原因は付記した例外を参照",
-                    exc_info=True,
+                    "ジョブ実行エラー。on_errored()を呼び出して処理を続ける。run()の実装を見直す",
                 )
                 await self._notify_job(job, "errored")
             else:
@@ -122,9 +120,7 @@ class JobRunner(metaclass=abc.ABCMeta):
             try:
                 await asyncio.shield(job.on_finally())
             except Exception:
-                logger.warning(
-                    "ジョブ終了処理エラー。同時実行数の枠を解放して処理を続ける。on_finally()の実装を見直す", exc_info=True
-                )
+                logger.warning("ジョブ終了処理エラー。同時実行数の枠を解放して処理を続ける。on_finally()の実装を見直す")
 
     def _release_job(self, task: asyncio.Task) -> None:
         self.tasks.discard(task)
@@ -139,7 +135,6 @@ class JobRunner(metaclass=abc.ABCMeta):
             logger.warning(
                 "ジョブの%s通知エラー。本体の結果を保持して終了処理を続ける。通知メソッドの実装を見直す",
                 status,
-                exc_info=True,
             )
 
     def shutdown(self) -> None:

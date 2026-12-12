@@ -87,7 +87,7 @@ class PrefixPinner:
                     return
         if self._pinned_prefix != prefix:
             self._warn(
-                f"X-Forwarded-Prefixがpin済みの値と異なります: pinned={self._pinned_prefix!r}, received={prefix!r}。"
+                "X-Forwarded-Prefixがpin済みの値と異なります。"
                 "pin済みの値を維持して処理を続ける。プロキシが送るX-Forwarded-Prefixの設定を見直す"
             )
 
@@ -187,7 +187,7 @@ def get_safe_url(target: str | None, host_url: str, default_url: str) -> str:
     ref_url = urllib.parse.urlparse(host_url)
     test_url = urllib.parse.urlparse(urllib.parse.urljoin(host_url, target))
     if test_url.scheme not in ("http", "https") or ref_url.netloc != test_url.netloc:
-        logger.warning(f"Invalid next url: {target}. Redirecting to default_url instead (no action needed).")
+        logger.warning("Invalid next url. Redirecting to default_url instead (no action needed).")
         return default_url
     return target
 

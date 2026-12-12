@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -8,7 +8,7 @@
 </head>
 <body>
 <p id="pytilpack-transport-message"></p>
-<noscript><p>JavaScript is required to display this page.</p></noscript>
+<noscript><p>Enable JavaScript to open this page.</p><p lang="ja">JavaScriptを有効にして開いてください。</p></noscript>
 <script>
 (async () => {
   const SW = __PYTILPACK_TRANSPORT_SW__;
@@ -18,14 +18,16 @@
     document.title = ja ? titleJa : titleEn;
     document.getElementById("pytilpack-transport-message").textContent = ja ? jaText : en;
   };
-  show("Loading...", "読み込み中...", "Loading", "読み込み中");
+  document.documentElement.lang = ja ? "ja" : "en";
+  document.title = ja ? "読み込み中" : "Loading";
+  const requireWorker = () => show(
+    "Enable Service Workers or open this page in a browser that supports them.",
+    "Service Workerを有効にするか、対応ブラウザーで開いてください。",
+    "Service Worker required",
+    "Service Workerが必要です",
+  );
   if (!("serviceWorker" in navigator)) {
-    show(
-      "This page requires a browser with Service Worker support enabled.",
-      "このページの表示には、Service Workerを使えるブラウザ（有効な状態）が必要です。",
-      "Service Worker required",
-      "Service Workerが必要です",
-    );
+    requireWorker();
     return;
   }
   const key = "pytilpack-transport-bootstrap";
@@ -39,8 +41,8 @@
   const recent = state.url === location.href && now - state.time < 10000;
   if (recent && state.count >= 2) {
     show(
-      "The page could not be loaded through the encrypted connection. Reload the page to try again.",
-      "暗号化した通信でページを読み込めませんでした。再読み込みして、もう一度試してください。",
+      "The page could not be loaded through the encrypted connection. Reload to try again. The URL may be sent unencrypted when you reload.",
+      "暗号化した通信でページを読み込めませんでした。再読み込みで再試行できます。その際、URLが暗号化されずに送信される場合があります。",
       "Failed to load",
       "読み込みに失敗しました",
     );
@@ -55,14 +57,9 @@
       if (Date.now() > deadline) throw new Error("timeout");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-  } catch (error) {
-    console.warn("pytilpack transport:", error);
-    show(
-      "This page requires a browser with Service Worker support enabled.",
-      "このページの表示には、Service Workerを使えるブラウザ（有効な状態）が必要です。",
-      "Service Worker required",
-      "Service Workerが必要です",
-    );
+  } catch {
+    console.warn("pytilpack transport: Service Worker registration failed");
+    requireWorker();
     return;
   }
   try {

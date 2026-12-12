@@ -357,7 +357,9 @@ async def test_set_cookie_path(caplog: pytest.LogCaptureFixture) -> None:
     inner = bhttp.decode_response(_open_response(encapsulator, typing.cast(bytes, await response.get_data())))
     assert all(name != b"set-cookie" for name, _ in inner.headers)
     assert len(caplog.records) == 1
-    assert "'b'" in caplog.records[0].getMessage()
+    assert "CookieのPath" in caplog.records[0].getMessage()
+    assert "'b'" not in caplog.text
+    assert "/account" not in caplog.text
 
 
 @pytest.mark.asyncio

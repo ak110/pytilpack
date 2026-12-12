@@ -16,7 +16,8 @@ CheckerEntry = tuple[str, CheckerType]
 
 CheckerEntries = list[CheckerEntry]
 
-startup_time = dt.datetime.now()
+_started_at = dt.datetime.now().astimezone()
+startup_time = _started_at.replace(tzinfo=None)
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +72,12 @@ async def run(
     if dedup_window is None:
         dedup_window = dt.timedelta(days=1)
     if now is None:
-        now = dt.datetime.now()
+        checked = dt.datetime.now().astimezone()
+        now = checked.replace(tzinfo=None) if start_time is not None and start_time.utcoffset() is None else checked
+    else:
+        checked = now if now.utcoffset() is None else now.astimezone()
     if start_time is None:
-        start_time = startup_time
+        start_time = startup_time if now.utcoffset() is None else _started_at
     check_names = [name for name, _ in checks]
     assert len(checks) == len(set(check_names)), f"ヘルスチェック名が重複しています: {check_names}"
 
@@ -109,7 +113,7 @@ async def run(
     uptime = now - start_time
     overall_status: typing.Literal["ok", "fail"] = "ok" if all(v["status"] == "ok" for v in details.values()) else "fail"
 
-    result = HealthCheckResult(status=overall_status, checked=str(now), uptime=str(uptime))
+    result = HealthCheckResult(status=overall_status, checked=str(checked), uptime=str(uptime))
     if output_details:
         result["details"] = details
     return result

@@ -54,8 +54,7 @@ class QuartAuth[UserType: UserMixin](quart_auth.QuartAuth):
         except Exception:
             logger.warning(
                 "テンプレートコンテキストのユーザーロードに失敗しました。current_userをAnonymousUserとして描画を続ける。"
-                "原因は付記した例外を参照し、user_loaderの実装を見直す",
-                exc_info=True,
+                "user_loaderの実装を見直す",
             )
             return {"current_user": AnonymousUser()}  # type: ignore[dict-item]
 
@@ -106,7 +105,7 @@ class QuartAuth[UserType: UserMixin](quart_auth.QuartAuth):
     def _finish_user_load(self, auth_id: str | None) -> UserType | AnonymousUser:
         if auth_id is not None and quart.g.quart_auth_current_user is None:
             logger.error(
-                f"ユーザーロードエラー: {auth_id}。user_loaderがNoneを返したため、ログアウトして未認証として処理を続ける。"
+                "ユーザーロードエラー。user_loaderがNoneを返したため、ログアウトして未認証として処理を続ける。"
                 "ユーザーが削除されていないか、user_loaderの実装を確かめる"
             )
             quart.g.quart_auth_current_user = AnonymousUser()

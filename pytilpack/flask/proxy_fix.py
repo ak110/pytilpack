@@ -1,4 +1,4 @@
-__lazy_modules__ = ["flask", "logging", "pytilpack.web", "typing", "werkzeug.middleware.proxy_fix"]
+__lazy_modules__ = ["flask", "logging", "pytilpack", "pytilpack.web", "typing", "werkzeug.middleware.proxy_fix"]
 
 import logging
 import typing
@@ -7,6 +7,7 @@ import flask
 import werkzeug.middleware.proxy_fix
 
 import pytilpack.web
+from pytilpack import _proxy
 
 __all__ = ["ProxyFix"]
 
@@ -55,20 +56,8 @@ class ProxyFix(werkzeug.middleware.proxy_fix.ProxyFix):
         if self._x_host != 0:
             x_host = self._get_header_value(environ, "HTTP_X_FORWARDED_HOST", self._x_host)
             if x_host:
-                validated_host = pytilpack.web.validate_forwarded_host(x_host)
-                if validated_host is None:
-                    logger.warning(
-                        f"X-Forwarded-Hostに不正な値が含まれています: {x_host!r}。"
-                        "このヘッダーを無視して処理を続ける。プロキシが送るX-Forwarded-Hostの設定を見直す"
-                    )
-                elif self.trusted_hosts is not None and not pytilpack.web.is_host_in_trusted(
-                    validated_host, self.trusted_hosts
-                ):
-                    logger.warning(
-                        f"X-Forwarded-Hostが許可リスト外です: {validated_host!r}。"
-                        "このヘッダーを無視して処理を続ける。正当なホストならProxyFixのtrusted_hostsへ追加する"
-                    )
-                else:
+                validated_host = _proxy.trusted_host(x_host, self.trusted_hosts, logger)
+                if validated_host is not None:
                     environ["HTTP_HOST"] = validated_host
 
         if self._x_prefix != 0:
@@ -77,7 +66,7 @@ class ProxyFix(werkzeug.middleware.proxy_fix.ProxyFix):
                 prefix = pytilpack.web.validate_forwarded_prefix(x_prefix)
                 if prefix is None:
                     logger.warning(
-                        f"X-Forwarded-Prefixに不正な値が含まれています: {x_prefix!r}。"
+                        "X-Forwarded-Prefixに不正な値が含まれています。"
                         "このヘッダーを無視して処理を続ける。プロキシが送るX-Forwarded-Prefixの設定を見直す"
                     )
                 else:

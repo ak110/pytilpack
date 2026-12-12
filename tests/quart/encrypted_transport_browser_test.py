@@ -511,7 +511,8 @@ async def test_narrow_cookie_path(caplog: pytest.LogCaptureFixture) -> None:
             await page.evaluate("fetch('/account/login').then((r) => r.text())")
         cookies = {cookie["name"]: cookie for cookie in await context.cookies()}
         assert cookies["acct"]["path"] == "/account"
-        assert any("'acct'" in record.getMessage() for record in caplog.records)
+        assert "CookieのPath" in caplog.text
+        assert "acct" not in caplog.text
         await page.evaluate("fetch('/other').then((r) => r.text())")
         assert site.received["other_cookie"] is None
         for exchange in site.recorder.exchanges[-2:]:
@@ -523,8 +524,8 @@ _BOOTSTRAP_TITLES = {
     "ja-JP": {"sw": "Service Workerが必要です", "failed": "読み込みに失敗しました"},
 }
 _BOOTSTRAP_MESSAGES = {
-    "en-US": {"sw": "requires a browser with Service Worker", "failed": "could not be loaded through the encrypted"},
-    "ja-JP": {"sw": "Service Workerを使えるブラウザ", "failed": "暗号化した通信でページを読み込めませんでした"},
+    "en-US": {"sw": "Enable Service Workers", "failed": "could not be loaded through the encrypted"},
+    "ja-JP": {"sw": "Service Workerを有効", "failed": "暗号化した通信でページを読み込めませんでした"},
 }
 
 
@@ -562,6 +563,9 @@ async def test_bootstrap_repeated_failure_title(locale: str) -> None:
         await page.goto(site.base_url + "/")
         await _wait_bootstrap_message(page, _BOOTSTRAP_MESSAGES[locale]["failed"])
         assert await page.title() == _BOOTSTRAP_TITLES[locale]["failed"]
+        text = await page.inner_text("body")
+        assert ("再読み込み" if locale == "ja-JP" else "Reload") in text
+        assert ("URLが暗号化されず" if locale == "ja-JP" else "URL may be sent unencrypted") in text
         assert site.calls["index"] == 0
 
 
@@ -590,9 +594,10 @@ async def test_excluded_favicon_reaches_app_while_bootstrap_shown() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", ["404", "503", "truncate"])
-async def test_no_automatic_resend_on_failure(fault: str) -> None:
+@pytest.mark.parametrize("locale", ["en-US", "ja-JP"])
+async def test_no_automatic_resend_on_failure(fault: str, locale: str) -> None:
     site = _make_site()
-    async with _serve(site), _browser() as context:
+    async with _serve(site), _browser(locale=locale) as context:
         page = await _open_established(context, site)
         posts_before = len(site.recorder.transport_posts())
         site.recorder.fault = fault
@@ -606,6 +611,8 @@ async def test_no_automatic_resend_on_failure(fault: str) -> None:
 
         await page.goto(site.base_url + "/")
         await page.wait_for_selector("#pytilpack-transport-reload")
+        assert await page.get_by_role("button", name="再読み込み" if locale == "ja-JP" else "Reload").is_visible()
+        assert ("URLは暗号化されず" if locale == "ja-JP" else "URL is sent unencrypted") in await page.inner_text("body")
         assert "MARK-INDEX-BODY" not in await page.content()
 
 
