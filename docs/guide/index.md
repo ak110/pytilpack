@@ -58,7 +58,7 @@ uvx --from='pytilpack2[sqlalchemy]' pytilpack wait-for-db-connection 'sqlite:///
 SQLiteの標準ドライバ以外は、URIに対応するDBドライバも同じ環境へ導入する。
 導入例は[CLIコマンドのDB接続待機](cli.md#pytilpack-wait-for-db-connection)を参照。
 
-## 配布物の来歴を検証する
+## 配布物の来歴を検証する {#verification}
 
 この節は新配布 `pytilpack2` で公開済みの版が対象であり、旧配布 `pytilpack` の過去版は対象外。
 

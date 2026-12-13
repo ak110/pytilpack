@@ -317,35 +317,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          version="${TAG#v}"
-          heading="## pytilpack2の配布物の来歴を検証する"
-          instructions="$(cat <<EOF
-          $heading
-
-          この版ではPyPIの新配布名 \`pytilpack2\` を使います。
-          [PyPIのDownload files](https://pypi.org/project/pytilpack2/$version/#files)から
-          \`pytilpack2-$version-py3-none-any.whl\` と \`pytilpack2-$version.tar.gz\` を取得します。
-          \`gh auth login\` または \`GH_TOKEN\` でGitHub CLIを認証してから、
-          保存したディレクトリで次を実行します。
-
-          \`\`\`bash
-          (
-              set -e
-              source_sha="\$(gh api repos/ak110/pytilpack/commits/$TAG --jq .sha)"
-              for file in "pytilpack2-$version-py3-none-any.whl" "pytilpack2-$version.tar.gz"; do
-                  gh attestation verify "\$file" --repo ak110/pytilpack \\
-                      --signer-workflow ak110/pytilpack/.github/workflows/release.yaml \\
-                      --source-digest "\$source_sha"
-              done
-          )
-          \`\`\`
-
-          2ファイルの検証が成功すると、期待するワークフローによる署名と、
-          証明のソースコミットが公開タグのコミットと一致することを確認できます。
-          [GitHubの来歴証明の一覧](https://github.com/ak110/pytilpack/attestations)と
-          PyPIの各ファイル詳細（PEP 740）でも証明を確認できます。
-          EOF
-          )"
+          guide=https://ak110.github.io/pytilpack/guide/#verification
+          proofs=https://github.com/ak110/pytilpack/attestations
+          notice="[来歴の検証手順]($guide) · [証明一覧]($proofs)"
+          old_title="## pytilpack2の配布物の来歴を検証する"
 
           release_json="$RUNNER_TEMP/release.json"
           status="$(curl --silent --show-error --max-time 30 --output "$release_json" --write-out '%{http_code}' \
@@ -365,21 +340,16 @@ jobs:
                 exit 1
               fi
               body="$(cat "$previous_body")"
-              if [[ "$body" == *"$instructions"* ]]; then
+              if [[ "$body" == *"$guide"* || "$body" == *"$old_title"* ]]; then
                 echo "Release $TAG に検証案内があります。本文は変更しません。"
                 exit 0
               fi
-              {
-                printf '%s\n\n' "$instructions"
-                cat "$previous_body"
-              } > RELEASE_BODY.md
+              printf '%s\n\n%s\n' "$body" "$notice" > RELEASE_BODY.md
               gh release edit "$TAG" --notes-file=RELEASE_BODY.md
               ;;
             404)
-              {
-                printf '%s\n\n' "$instructions"
-                cat CHANGES.md
-              } > RELEASE_BODY.md
+              cp CHANGES.md RELEASE_BODY.md
+              printf '\n%s\n' "$notice" >> RELEASE_BODY.md
               gh release create "$TAG" --title="$TAG" --verify-tag --notes-file=RELEASE_BODY.md
               ;;
             *)
