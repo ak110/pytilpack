@@ -69,3 +69,9 @@ def test_tmp_file_path(tmp_path: pathlib.Path) -> None:
 
 def test_tmp_path(tmp_path: pathlib.Path) -> None:
     assert pytilpack.pytest.get_tmp_path() == tmp_path.parent
+
+
+def test_create_temp_view_invalid_data(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(AssertionError):
+        pytilpack.pytest.create_temp_view(tmp_path, bytearray(b"data"), ".bin")  # type: ignore[arg-type]
+    assert not list(tmp_path.iterdir())

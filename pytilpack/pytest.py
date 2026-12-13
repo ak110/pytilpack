@@ -69,11 +69,11 @@ def create_temp_view(
     encoding: str = "utf-8",
     errors: str = "replace",
 ) -> pathlib.Path:
-    output_path = tmp_file_path(tmp_path=tmp_path, suffix=suffix)
     if isinstance(data, str):
         data = data.encode(encoding=encoding, errors=errors)
-    else:
-        assert isinstance(data, bytes)
+    elif not isinstance(data, bytes):
+        raise AssertionError("dataにはstrまたはbytesを指定してください。")
+    output_path = tmp_file_path(tmp_path=tmp_path, suffix=suffix)
     output_path.write_bytes(data)
     logger.info(f"view: {output_path}")
     return output_path

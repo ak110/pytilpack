@@ -470,10 +470,10 @@ async def _visit_referer_page(page, site: _Site) -> dict[str, str | None]:
     site.received.pop("referer", None)
     await page.goto(site.base_url + "/ref/MARKREFPATH?q=MARKREFQUERY")
     await page.wait_for_selector("#title")
+    await page.wait_for_function("document.images.length === 2 && Array.from(document.images).every(img => img.complete)")
     await page.evaluate("fetch('api').then((r) => r.text())")
     await page.click("#go")
     await page.wait_for_selector("#target")
-    await page.wait_for_timeout(1000)
     return dict(site.received["referer"])
 
 
@@ -485,8 +485,9 @@ async def test_referer_hidden_outside_scope_and_preserved_inside() -> None:
         async with _browser(channel="chromium") as context:
             page = await _open_established(context, site)
             encrypted = await _visit_referer_page(page, site)
-            outside = [e for e in site.recorder.exchanges if not e.path.startswith("/app/")]
-            assert {e.path for e in outside} >= {"/favicon.ico", "/outside.png"}
+            async with asyncio.timeout(10):
+                while not {"/favicon.ico", "/outside.png"} <= {e.path for e in site.recorder.exchanges}:
+                    await asyncio.sleep(0.05)
             site.recorder.assert_hidden("MARKREFPATH", "MARKREFQUERY")
 
         recorder = site.app.asgi_app
@@ -678,25 +679,19 @@ async def test_shared_worker_requests() -> None:
 
 async def _registrations(context, page) -> list[dict]:
     session = await context.new_cdp_session(page)
-    found: dict[str, dict] = {}
-    session.on(
-        "ServiceWorker.workerRegistrationUpdated",
-        lambda event: found.update({r["registrationId"]: r for r in event["registrations"] if not r["isDeleted"]}),
-    )
-    versions: list[dict] = []
-    session.on("ServiceWorker.workerVersionUpdated", lambda event: versions.extend(event["versions"]))
+    ready = asyncio.Event()
+    registrations: dict[str, dict] = {}
+
+    def received(event: dict) -> None:
+        registrations.update({r["registrationId"]: r for r in event["registrations"] if not r["isDeleted"]})
+        if registrations:
+            ready.set()
+
+    session.on("ServiceWorker.workerRegistrationUpdated", received)
     await session.send("ServiceWorker.enable")
-    await asyncio.sleep(0.5)
-    for registration in found.values():
-        registration["scripts"] = {
-            v["scriptURL"]
-            for v in versions
-            if v["registrationId"] == registration["registrationId"] and v["status"] == "activated"
-        }
-    registration_list = list(found.values())
-    for registration in registration_list:
-        registration["session"] = session
-    return registration_list
+    await asyncio.wait_for(ready.wait(), timeout=10)
+    session.remove_listener("ServiceWorker.workerRegistrationUpdated", received)
+    return [dict(r, session=session) for r in registrations.values()]
 
 
 async def _deliver_push(context, page, origin: str, text: str) -> None:

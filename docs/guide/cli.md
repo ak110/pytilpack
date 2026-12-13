@@ -8,8 +8,6 @@ description: pytilpackのCLIコマンドの使い方。
 
 ## uvxから起動する場合
 
-次の例はPyPIの新配布 `pytilpack2` を取得できる場合に使う。
-新配布を取得できない場合や利用するPythonで導入できない場合は、既存のCLIをそのまま使うか、[利用者向けガイド](index.md)の旧公開版を導入する。
 `uvx`は別の環境で実行するため、既存の環境から旧配布を外す必要はない。
 `uvx --from pytilpack2 pytilpack`はベースパッケージのみで起動する。
 `mcp`や`fetch`はベース依存で動作するためそのまま実行できる。
@@ -121,9 +119,6 @@ pytilpack mcp --help
 
 ## `pytilpack babel`
 
-以下の新配布の例は、`pytilpack2` を使う環境に導入できる場合に使う。
-新配布を導入できない場合は旧環境を変更しない。新規の環境でこの機能に対応する旧公開版を使うなら `pip install 'pytilpack[babel]'` で導入する。
-旧公開版での操作例: `pytilpack babel extract ./src -o messages.pot`。
 既存の環境を新配布へ切り替える場合は[利用者向けガイド](index.md)を先に参照。
 
 `pytilpack2[babel]`を導入し、gettextメッセージの抽出・初期化・更新・コンパイルを行う。
@@ -139,9 +134,6 @@ pytilpack babel --help
 
 ## `pytilpack wait-for-db-connection`
 
-以下の新配布の例は、`pytilpack2` を使う環境に導入できる場合に使う。
-新配布を導入できない場合は旧環境を変更しない。新規の環境でこの機能に対応する旧公開版を使うなら `pip install 'pytilpack[sqlalchemy]'` で導入する。
-旧公開版での操作例: `pytilpack wait-for-db-connection 'sqlite:///:memory:' --timeout=180 --verbose`。
 既存の環境を新配布へ切り替える場合は[利用者向けガイド](index.md)を先に参照。
 
 `pytilpack2[sqlalchemy]`を導入し、指定URIでDB接続が可能になるまで待機する。

@@ -70,17 +70,25 @@ def _formatter(format: str) -> logging.Formatter:
     return _LocalFormatter(format) if format == _DEFAULT_FORMAT else logging.Formatter(format)
 
 
+def _configure_handler(handler: logging.Handler, level: int | None, format: str | None) -> logging.Handler:
+    try:
+        if level is not None:
+            handler.setLevel(level)
+        if format is not None:
+            handler.setFormatter(_formatter(format))
+    except BaseException:
+        handler.close()
+        raise
+    return handler
+
+
 def stream_handler(
     stream: io.TextIOBase | None = None,
     level: int | None = logging.INFO,
     format: str | None = _DEFAULT_FORMAT,
 ) -> logging.Handler:
     handler = logging.StreamHandler(stream)
-    if level is not None:
-        handler.setLevel(level)
-    if format is not None:
-        handler.setFormatter(_formatter(format))
-    return handler
+    return _configure_handler(handler, level, format)
 
 
 def file_handler(
@@ -93,11 +101,12 @@ def file_handler(
     when: str | None = None,
     backup_count: int = 5,
 ) -> logging.Handler:
+    if max_bytes is not None and when is not None:
+        raise AssertionError("max_bytesとwhenは同時に指定できません。")
     log_path = pathlib.Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     handler: logging.Handler
     if max_bytes is not None:
-        assert when is None, "max_bytesとwhenは同時に指定できません。"
         handler = logging.handlers.RotatingFileHandler(
             log_path, mode=mode, encoding=encoding, maxBytes=max_bytes, backupCount=backup_count
         )
@@ -105,11 +114,7 @@ def file_handler(
         handler = logging.handlers.TimedRotatingFileHandler(log_path, when=when, backupCount=backup_count, encoding=encoding)
     else:
         handler = logging.FileHandler(log_path, mode=mode, encoding=encoding)
-    if level is not None:
-        handler.setLevel(level)
-    if format is not None:
-        handler.setFormatter(_formatter(format))
-    return handler
+    return _configure_handler(handler, level, format)
 
 
 def multiprocess_file_handler(
@@ -135,11 +140,7 @@ def multiprocess_file_handler(
         backup_count=backup_count,
         encoding=encoding,
     )
-    if level is not None:
-        handler.setLevel(level)
-    if format is not None:
-        handler.setFormatter(_formatter(format))
-    return handler
+    return _configure_handler(handler, level, format)
 
 
 # Windowsでは開いているファイルを移動できないため、ロックの内側でだけログ本体を開き、解放前に閉じる。
@@ -241,22 +242,15 @@ async def capture_context(
     context_id: str = str(uuid.uuid4())
     token = _current_context_id.set(context_id)
     try:
-        buffer: io.StringIO = io.StringIO()
-        handler: logging.StreamHandler = logging.StreamHandler(buffer)
-        handler.setFormatter(formatter)
-        handler.setLevel(level)
-        handler.addFilter(ContextFilter(context_id))
-        target_logger.addHandler(handler)
-        try:
-
-            def get_value() -> str:
-                return buffer.getvalue()
-
-            yield get_value
-        finally:
-            target_logger.removeHandler(handler)
-            handler.close()
-            buffer.close()
+        with io.StringIO() as buffer, contextlib.closing(logging.StreamHandler(buffer)) as handler:
+            handler.setFormatter(formatter)
+            handler.setLevel(level)
+            handler.addFilter(ContextFilter(context_id))
+            target_logger.addHandler(handler)
+            try:
+                yield buffer.getvalue
+            finally:
+                target_logger.removeHandler(handler)
     finally:
         _current_context_id.reset(token)
 

@@ -690,3 +690,14 @@ def test_jsonify_preserves_supplied_times() -> None:
         "2024-01-01",
         "2024-01-01T00:00:00.000",
     ]
+
+
+def test_file_handler_invalid_options(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "logs" / "app.log"
+    with pytest.raises(AssertionError, match="max_bytes"):
+        pytilpack.logging.file_handler(path, max_bytes=1024, when="D")
+    assert not path.parent.exists()
+
+    with pytest.raises(ValueError, match="Invalid format"):
+        pytilpack.logging.file_handler(path, format="invalid")
+    path.unlink()

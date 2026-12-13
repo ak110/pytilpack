@@ -124,13 +124,14 @@ def _get_image_dims(image: str) -> tuple[int, int]:
     if re.match(url_regex, image):
         response = httpx.get(image)
         response.raise_for_status()
-        response.read()
-        return PIL.Image.open(io.BytesIO(response.content)).size
+        content = response.content
     elif re.match(r"data:image\/\w+;base64", image):
         image = re.sub(r"data:image\/\w+;base64,", "", image)
-        return PIL.Image.open(io.BytesIO(base64.b64decode(image))).size
+        content = base64.b64decode(image)
     else:
         raise ValueError("Image must be a URL or base64 string.")
+    with io.BytesIO(content) as stream, PIL.Image.open(stream) as source:
+        return source.size
 
 
 def num_tokens_from_texts(model: str, texts: list[str] | str) -> int:

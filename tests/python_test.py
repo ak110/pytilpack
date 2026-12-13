@@ -466,3 +466,14 @@ def test_deprecated():
             assert "old_async_func" in str(w[0].message)
 
     asyncio.run(run_async())
+
+
+def test_find_index() -> None:
+    assert pytilpack.python.find_index(iter([1, 2, 4]), lambda x: x % 2 == 0) == 1
+    assert pytilpack.python.find_index([1, 3], lambda x: x % 2 == 0) == -1
+
+
+def test_convert_or_none() -> None:
+    assert pytilpack.python.convert_or_none(None, int, 42, errors="strict") == 42
+    assert pytilpack.python.convert_or_none("0", int, 42) == 0
+    assert pytilpack.python.convert_or_none("invalid", int) is None

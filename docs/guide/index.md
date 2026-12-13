@@ -7,13 +7,9 @@ description: pytilpackのインストール方法、extrasの一覧、モジュ�
 ## インストール
 
 `pytilpack2` はPyPIで指定する配布名で、Pythonのimport名とCLI名は引き続き `pytilpack` である。
-[PyPIで利用する版のファイル](https://pypi.org/project/pytilpack2/#files)を確認する。
-新配布はPython 3.12以上、4.0未満が対象である。使う環境のPythonや依存関係が要件を満たし、必要なextrasも導入できることを確かめる。
-新配布を取得できない場合や、使う環境に導入できない場合は、既存の環境を変更しない。新規に導入する場合も[旧公開版](https://pypi.org/project/pytilpack/)（`pip install pytilpack`）を使う。
+対象はPython 3.12以上、4.0未満である。
 
 ### 新規の環境に新配布を導入する
-
-以下のインストール例は新配布を導入できる場合に使う。
 
 標準ライブラリ用の支援と、ベース依存を使うモジュールを導入する:
 
@@ -50,7 +46,7 @@ Python 3.15以降では、各モジュールは関数内でだけ使う依存ラ
 ### CLIを一時実行する
 
 `uvx`は既存のプロジェクト環境とは別の環境を使う。
-新配布を取得できる場合は次の例のように取得元を指定する。既存環境のアンインストールは不要。
+既存環境から旧配布を外す必要はない。
 
 `uvx`でCLIを使う場合、サブコマンドが要求するextrasを`--from`で明示する:
 
@@ -130,6 +126,8 @@ import pytilpack.xxx
 対象の時間帯から`WARNING`や`ERROR`を抽出し、ロガー名とメッセージごとに記録をまとめる。
 以前の書式が必要なら`format="[%(levelname)-5s] %(message)s"`を指定する。
 `exception_with_dedup`は例外の本文やトレースバックを出力しない。自分で渡す処理名やメッセージには秘匿値を含めない。
+重複判定の履歴はプロセス内の全ロガーで共有し、自動では削除しない。
+処理の区切りで履歴をすべて消すには、`pytilpack.logging.clear_exception_history()`を呼ぶ。
 
 `pytilpack.healthcheck.run`はチェックに失敗すると、`pytilpack.healthcheck`に最初の失敗を`WARNING`、重複を抑えている間の同じ失敗を`INFO`で記録する。
 ロガーとハンドラーの両方で`INFO`以上を保存し、チェック名と例外の種類ごとに失敗の合計を数える。

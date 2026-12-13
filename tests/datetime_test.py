@@ -175,3 +175,10 @@ def test_invalid_date_messages() -> None:
         _ = pytilpack.datetime.YearMonth(2024, 13).next_month
     with pytest.raises(ValueError, match="Invalid date: year=2024, month=2, day=30. Specify an existing date"):
         _ = pytilpack.datetime.YearMonthDay(2024, 2, 30).prev_day
+
+
+def test_toutc() -> None:
+    midnight = dt.datetime(2025, 1, 1)
+    assert pytilpack.datetime.toutc(midnight) == midnight.replace(tzinfo=dt.UTC)
+    converted = pytilpack.datetime.toutc(midnight.replace(tzinfo=zoneinfo.ZoneInfo("Asia/Tokyo")))
+    assert converted.isoformat() == "2024-12-31T15:00:00+00:00"

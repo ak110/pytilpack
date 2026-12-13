@@ -79,7 +79,8 @@ async def run(
     if start_time is None:
         start_time = startup_time if now.utcoffset() is None else _started_at
     check_names = [name for name, _ in checks]
-    assert len(checks) == len(set(check_names)), f"ヘルスチェック名が重複しています: {check_names}"
+    if len(checks) != len(set(check_names)):
+        raise AssertionError(f"ヘルスチェック名が重複しています: {check_names}")
 
     details: dict[str, HealthCheckDetail] = {}
 

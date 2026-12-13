@@ -183,30 +183,30 @@ def get_routes(app: quart.Quart) -> list[RouteInfo]:
 
 # port=0でアドレスごとにOSへ割り当てを任せるとIPv4とIPv6で別のポートになり、localhostへの接続が待ち受けていない側へ向かう。
 # Windowsでは拒否の応答まで約2秒かかりタイムアウトするため、最初のアドレスで決まったポートを残りのアドレスでも使う。
-def _bind_listen_sockets(host: str, port: int) -> list[socket.socket]:
+def _bind_listen_sockets(host: str, port: int, owner: contextlib.ExitStack) -> list[socket.socket]:
     infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)
     addresses = list(dict.fromkeys((family, sockaddr[0]) for family, _, _, _, sockaddr in infos))
     for _ in range(10):
         sockets: list[socket.socket] = []
         bound_port = port
-        try:
-            for family, address in addresses:
-                sock = socket.socket(family, socket.SOCK_STREAM)
-                sockets.append(sock)
-                # WindowsのSO_REUSEADDRは使用中のポートへの重複bindを許すため、POSIXだけで指定する
-                if os.name == "posix":
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                if family == socket.AF_INET6:
-                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                sock.bind((address, bound_port))
-                bound_port = sock.getsockname()[1]
-        except OSError:
-            for sock in sockets:
-                sock.close()
-            if port != 0 or len(sockets) <= 1:
-                raise
-            continue
-        return sockets
+        with contextlib.ExitStack() as attempt:
+            try:
+                for family, address in addresses:
+                    sock = attempt.enter_context(socket.socket(family, socket.SOCK_STREAM))
+                    sockets.append(sock)
+                    # WindowsのSO_REUSEADDRは使用中のポートへの重複bindを許すため、POSIXだけで指定する
+                    if os.name == "posix":
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6:
+                        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    sock.bind((address, bound_port))
+                    bound_port = sock.getsockname()[1]
+            except OSError:
+                if port != 0 or len(sockets) <= 1:
+                    raise
+                continue
+            owner.enter_context(attempt.pop_all())
+            return sockets
     raise OSError(f"{host}の全アドレスで共通の空きポートを確保できなかった")
 
 
@@ -218,26 +218,30 @@ async def run(app: quart.Quart, host: str = "localhost", port: int = 5000):
         async def _pytilpack_quart_dummy():
             return "OK"
 
-    try:
-        listen_sockets = _bind_listen_sockets(host, port)
-    except OSError as e:
-        raise RuntimeError(
-            "Quartサーバーの起動に失敗しました。原因は連鎖した例外を参照し、host・portの指定（使用中のポートなど）を見直す"
-        ) from e
-
-    config = uvicorn.Config(app=app, host=host, port=port, timeout_graceful_shutdown=1)
-    server = uvicorn.Server(config)
-
     failures: list[BaseException] = []
 
     def run_server():
         try:
-            asyncio.run(server.serve(sockets=listen_sockets))
+            with listeners:
+                asyncio.run(server.serve(sockets=listen_sockets))
         except BaseException as exc:
             failures.append(exc)
 
-    thread = threading.Thread(target=run_server, daemon=True)
-    thread.start()
+    listeners = contextlib.ExitStack()
+    try:
+        try:
+            listen_sockets = _bind_listen_sockets(host, port, listeners)
+        except OSError as e:
+            raise RuntimeError(
+                "Quartサーバーの起動に失敗しました。原因は連鎖した例外を参照し、host・portの指定（使用中のポートなど）を見直す"
+            ) from e
+        config = uvicorn.Config(app=app, host=host, port=port, timeout_graceful_shutdown=1)
+        server = uvicorn.Server(config)
+        thread = threading.Thread(target=run_server, daemon=True)
+        thread.start()
+    except BaseException:
+        listeners.close()
+        raise
 
     try:
         async with httpx.AsyncClient() as client:
@@ -272,9 +276,6 @@ async def run(app: quart.Quart, host: str = "localhost", port: int = 5000):
         if thread.is_alive():
             server.force_exit = True
             await asyncio.to_thread(thread.join, 2.0)
-        if not thread.is_alive():
-            for sock in listen_sockets:
-                sock.close()
         if thread.is_alive():
             raise RuntimeError(
                 "Quartサーバーの停止に失敗しました。強制終了の要求後もサーバースレッドが終了せずdaemonスレッドとして残っている。"

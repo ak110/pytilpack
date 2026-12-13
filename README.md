@@ -19,12 +19,7 @@ Pythonのユーティリティ集。
 
 PyPIの配布名は `pytilpack2` で、Pythonのimport名とCLI名は `pytilpack` のまま変わらない。
 
-[PyPIで利用する版のファイル](https://pypi.org/project/pytilpack2/#files)を確認する。
-新配布はPython 3.12以上、4.0未満が対象である。使う環境のPythonや依存関係が要件を満たし、必要なextrasも導入できることを確かめる。
-新配布を取得できない場合や、使う環境に導入できない場合は、既存の環境を変更しない。新規に導入する場合も[旧公開版](https://pypi.org/project/pytilpack/)（`pip install pytilpack`）を使う。
-
-### 新配布を導入できる場合
-
+対象はPython 3.12以上、4.0未満である。
 新規の環境には次のコマンドで導入する。
 
 ```bash

@@ -286,3 +286,19 @@ def test_retry_override_should_retry() -> None:
     with pytest.raises(ValueError):
         f(retry=pytilpack.functools.Retry(should_retry=custom_should_retry), error_type=ValueError)
     assert call_count == 4
+
+
+@pytest.mark.asyncio
+async def test_aretry() -> None:
+    attempts = 0
+
+    async def fetch() -> int:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TimeoutError
+        return attempts
+
+    with pytest.warns(DeprecationWarning, match="pytilpack.functools.retry"):
+        wrapped = pytilpack.functools.aretry(max_retries=1, initial_delay=0, max_jitter=0)(fetch)
+    assert await wrapped() == 2

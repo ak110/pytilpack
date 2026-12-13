@@ -310,3 +310,23 @@ async def test_prefer_markdown() -> None:
         headers={"Accept": "text/plain;q=0.7, */*;q=0.6"},
     ):
         assert pytilpack.quart.prefer_markdown() is True
+
+
+@pytest.mark.asyncio
+async def test_run_closes_socket_on_thread_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    sockets: list[socket.socket] = []
+
+    class Listener(socket.socket):
+        def bind(self, address) -> None:
+            super().bind(address)
+            sockets.append(self)
+
+    def fail_start(self) -> None:
+        raise RuntimeError("thread unavailable")
+
+    monkeypatch.setattr(socket, "socket", Listener)
+    monkeypatch.setattr(pytilpack.quart.misc.threading.Thread, "start", fail_start)
+    with pytest.raises(RuntimeError, match="thread unavailable"):
+        async with pytilpack.quart.run(quart.Quart(__name__), host="127.0.0.1", port=0):
+            pytest.fail("起動失敗を見落とした")
+    assert [sock.fileno() for sock in sockets] == [-1]

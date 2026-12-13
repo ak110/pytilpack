@@ -501,3 +501,12 @@ async def test_template_context_fallback_on_loader_error() -> None:
         assert response.status_code == 200
         assert await response.get_data(as_text=True) == "anonymous"
     assert calls == ["known-user"]
+
+
+@pytest.mark.asyncio
+async def test_reset_user(app: quart.Quart) -> None:
+    async with app.test_request_context("/"):
+        pytilpack.quart_auth.reset_user(User("first"))
+        replacement = User("second")
+        pytilpack.quart_auth.reset_user(replacement)
+        assert await pytilpack.quart_auth.acurrent_user() is replacement

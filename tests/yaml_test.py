@@ -81,3 +81,10 @@ def test_load_all_save_all_io() -> None:
     buf_b.seek(0)
     data3 = pytilpack.yaml.load_all(buf_b)
     assert data == data3
+
+
+def test_dumps_all() -> None:
+    documents = [{"名前": "東京"}, {"名前": "大阪"}]
+    text = pytilpack.yaml.dumps_all(documents)
+    assert "東京" in text
+    assert list(yaml.safe_load_all(text)) == documents

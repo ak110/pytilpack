@@ -238,3 +238,10 @@ def test_calculate_image_token_cost_without_dims(monkeypatch: pytest.MonkeyPatch
     assert _image_tokens(url, "low") - without_image - len(encoding.encode("image_url")) == 85
     with pytest.raises(ValueError):
         _image_tokens(url, typing.cast(typing.Literal["low"], "invalid"))
+
+
+def test_num_tokens_from_tools() -> None:
+    encoding = tiktoken.get_encoding("o200k_base")
+    with pytest.warns(DeprecationWarning, match="num_tokens_for_tools"):
+        count = pytilpack.tiktoken.num_tokens_from_tools(encoding, [_WEATHER_TOOL])
+    assert count == pytilpack.tiktoken.num_tokens_for_tools("gpt-4o", [_WEATHER_TOOL], encoding=encoding)
