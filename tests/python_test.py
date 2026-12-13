@@ -47,6 +47,7 @@ def test_singleton_failed_initialization_retries() -> None:
 @pytest.mark.parametrize("recursive", [False, True])
 def test_singleton_nested_initialization(recursive: bool) -> None:
     code = """
+import faulthandler
 import pytilpack.python
 import sys
 
@@ -58,22 +59,28 @@ class Config(pytilpack.python.SingletonMixin):
         if sys.argv[1] == "True":
             try:
                 Config.get_singleton()
+            except RecursionError:
+                raise
             except RuntimeError:
                 return
             raise AssertionError("recursive initialization was accepted")
         self.other = Other.get_singleton()
 
-value = Config.get_singleton()
-assert value is Config.get_singleton()
-if sys.argv[1] == "False":
-    assert value.other is Other.get_singleton()
+faulthandler.dump_traceback_later(5, exit=True)
+try:
+    value = Config.get_singleton()
+    assert value is Config.get_singleton()
+    if sys.argv[1] == "False":
+        assert value.other is Other.get_singleton()
+finally:
+    faulthandler.cancel_dump_traceback_later()
 """
     result = subprocess.run(
         [sys.executable, "-c", code, str(recursive)],
         capture_output=True,
         encoding="utf-8",
         errors="backslashreplace",
-        timeout=5,
+        timeout=30,
         check=False,
     )
     assert result.returncode == 0, result.stderr
