@@ -1,23 +1,29 @@
 ---
 name: add-module
-description: pytilpackの公開モジュールまたはサブパッケージを新しく追加するときに使う。
+user-invocable: false
+description: pytilpackの公開モジュールやサブパッケージを追加する時に使う。
 ---
 
 # pytilpackのモジュール追加
 
-本スキルはモジュールの実装と依存・テスト・文書の追加を完了させる手順を提供する。
-実行主体は着手時に`AGENTS.md`を読み、次の資料を全文読む。
+新しいモジュールを実装し、利用者がガイドに沿って必要な依存を導入し、公開APIを使える状態にする。
 
-- `docs/development/architecture.md`: 依存、公開API、テストと文書の規約
-- `docs/development/development.md`: 「モジュールの追加・変更」の作業手順と検証
-- `docs/guide/index.md`: 現在のextras対応表と8分類のモジュール一覧
+## 追加と検証
 
-## 実施
+既存の依存関係や公開名との衝突を防ぐため、着手時に`AGENTS.md`と次の資料を全文読む。
 
-1. モジュールの責務と公開名を決め、architectureの依存規約に照らして実装する。
-2. developmentの「モジュールの追加・変更」に従い、依存宣言、`EXTRA_MODULES`、`docs/guide/index.md`のextra表とモジュール一覧、テストを更新する。
-3. 同節のコマンドで実装と文書を検証し、失敗を是正する。依存の最小性、任意依存の関数内import、公開APIとテストの対応は実装を読んで確かめる。
+- `docs/development/architecture.md`で依存の向き、公開API、テストと文書の規約を確かめる
+- `docs/development/development.md`で「モジュールの追加・変更」の作業と検証方法を確かめる
+- `docs/guide/index.md`で現在のextras対応表とモジュールの8分類を確かめる
 
-CLIは`pytilpack/cli/main.py:_SUBCOMMANDS`と`docs/guide/cli.md`で扱う。
-私的モジュールは公開API一覧へ追加せず、公開関数の利用側のテストで検証する。
-完了時は変更したモジュール、依存、文書と検証結果を呼出元へ返す。
+1. モジュールの責務と公開範囲を定め、公開名と必要な依存を決めて実装する。
+2. 「モジュールの追加・変更」に従い、実装に合わせてテストと対応情報を更新する。
+   任意依存を使う場合はextraと`all`の宣言、`EXTRA_MODULES`、ガイドのextra表をそろえる。
+   公開モジュールはガイドの一覧に、CLIは`pytilpack/cli/main.py`の`_SUBCOMMANDS`と`docs/guide/cli.md`に加える。
+3. 実装を読んで依存の最小性、任意依存の関数内import、公開APIとテストの対応を確かめる。
+   「モジュールの追加・変更」のコマンドで実装と文書を検証し、失敗したら原因を直して再検証する。
+4. 変更したモジュール、依存、文書と検証結果を呼び出し元へ返す。
+
+## 私的モジュール
+
+内部実装を公開契約と誤認させないため、私的モジュールは公開API一覧に加えず、利用側の公開関数のテストで検証する。
