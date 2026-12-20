@@ -314,6 +314,7 @@
   // pyfltr: allow-comment ブラウザは、画面を閉じてもService Workerの通信を打ち切らない。
   // pyfltr: allow-comment 応答の来ない通信がHTTP/1.1の同時接続の上限（1サーバーあたり6本）を占めると次の画面遷移を送れないため、依頼した画面を記録して打ち切る。
   const inflight = new Set();
+  let requestCount = 0;
 
   const isRead = (request) => request.method === "GET" || request.method === "HEAD";
 
@@ -344,11 +345,12 @@
   }
 
   // pyfltr: allow-comment 応答が遅いだけの画面を打ち切らないよう、小さな応答も届かない時だけ接続を空ける。
+  // pyfltr: allow-comment 読み込みの途中で閉じた画面の見守りも残るため、後から始まった画面を打ち切らないよう、先に始まった読み取りに限る。
   async function watchNavigation(request) {
     await new Promise((resolve) => setTimeout(resolve, NAVIGATION_WAIT));
     const waiting = () => [...inflight].some((entry) => entry.request === request);
     if (!waiting() || (await reachable())) return;
-    releaseReads((other) => other !== request);
+    releaseReads((other) => other.order < request.order);
     if (!waiting() || (await reachable())) return;
     releaseReads((other) => other === request);
   }
@@ -576,6 +578,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         redirect: request.redirect,
         mode: request.mode,
         clientId: event.clientId,
+        order: ++requestCount,
       };
       if (request.mode === "navigate") {
         void releaseClosedClients();

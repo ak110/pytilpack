@@ -19,15 +19,16 @@ playwright_api = pytest.importorskip("playwright.async_api")
 playwright_sync_api = pytest.importorskip("playwright.sync_api")
 
 
-def _chromium_installed() -> bool:
+def _installed(engine: str) -> bool:
     with playwright_sync_api.sync_playwright() as playwright:
-        return pathlib.Path(playwright.chromium.executable_path).exists()
+        return pathlib.Path(getattr(playwright, engine).executable_path).exists()
 
 
 if sys.platform == "win32":
     pytest.skip("実ブラウザの試験はLinuxのCIで実行する", allow_module_level=True)
-if not _chromium_installed():
-    if os.environ.get("PYTILPACK_REQUIRE_BROWSER_TESTS") == "1":
+_REQUIRED = os.environ.get("PYTILPACK_REQUIRE_BROWSER_TESTS") == "1"
+if not _installed("chromium"):
+    if _REQUIRED:
         raise RuntimeError("PlaywrightのChromiumが導入されていない。uv run playwright install --with-deps chromium を実行する")
     pytest.skip(
         "PlaywrightのChromiumが未導入のため実ブラウザの試験を省く（uv run playwright install chromium で導入する）",
@@ -363,9 +364,10 @@ async def _serve(site: _Site, prefix: str = ""):
 
 
 @contextlib.asynccontextmanager
-async def _browser(channel: str | None = None, **context_options):
+async def _browser(channel: str | None = None, engine: str = "chromium", **context_options):
     async with playwright_api.async_playwright() as playwright:
-        browser = await (playwright.chromium.launch(channel=channel) if channel else playwright.chromium.launch())
+        browser_type = getattr(playwright, engine)
+        browser = await (browser_type.launch(channel=channel) if channel else browser_type.launch())
         try:
             context = await browser.new_context(**context_options)
             yield context
@@ -689,6 +691,13 @@ async def _fill_connections(page, site: _Site) -> list[_Exchange]:
     return stalled()
 
 
+@pytest.fixture(name="engine", params=["chromium", "firefox"])
+def _engine(request: pytest.FixtureRequest) -> str:
+    if not _installed(request.param) and not _REQUIRED:
+        pytest.skip(f"Playwrightの{request.param}が未導入のため省く（uv run playwright install {request.param} で導入する）")
+    return request.param
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("close_page", "navigation_wait"),
@@ -697,10 +706,10 @@ async def _fill_connections(page, site: _Site) -> list[_Exchange]:
         (False, 500),
     ],
 )
-async def test_stalled_reads_do_not_block_navigation(close_page: bool, navigation_wait: int) -> None:
+async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bool, navigation_wait: int) -> None:
     site = _make_site()
     site.recorder.navigation_wait = navigation_wait
-    async with _serve(site), _browser() as context:
+    async with _serve(site), _browser(engine=engine) as context:
         page = await _open_established(context, site)
         write, *reads = await _fill_connections(page, site)
         if close_page:
@@ -713,6 +722,28 @@ async def test_stalled_reads_do_not_block_navigation(close_page: bool, navigatio
         assert not write.disconnected
         site.recorder.resume = True
         await _wait_until(lambda: site.calls["api_count"] == 1)
+
+
+@pytest.mark.asyncio
+async def test_abandoned_navigations_do_not_interrupt_later_page(engine: str) -> None:
+    site = _make_site()
+    site.recorder.navigation_wait = 500
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await _open_established(context, site)
+        site.recorder.fault = "stall"
+        for count in range(1, _HTTP1_CONNECTION_LIMIT + 1):
+            waiting = await context.new_page()
+            loading = asyncio.create_task(waiting.goto(f"{site.base_url}/search?q={count}"))
+            await asyncio.sleep(0.1)
+            await waiting.close()
+            with contextlib.suppress(playwright_api.Error):
+                await loading
+        site.recorder.fault = None
+        await page.close()
+
+        page = await context.new_page()
+        await page.goto(site.base_url + "/", timeout=10000)
+        await page.wait_for_selector("#title")
 
 
 @pytest.mark.asyncio
@@ -754,10 +785,10 @@ async def test_stalled_key_request_is_retried() -> None:
 
 
 @pytest.mark.asyncio
-async def test_slow_page_is_not_interrupted() -> None:
+async def test_slow_page_is_not_interrupted(engine: str) -> None:
     site = _make_site()
     site.recorder.navigation_wait = 300
-    async with _serve(site), _browser() as context:
+    async with _serve(site), _browser(engine=engine) as context:
         page = await _open_established(context, site)
         await page.evaluate(
             """() => {
