@@ -317,9 +317,10 @@
 
   const isRead = (request) => request.method === "GET" || request.method === "HEAD";
 
-  function release(matches) {
+  // pyfltr: allow-comment 更新系の要求は、結果が分からなくなるため打ち切らない。
+  function releaseReads(matches) {
     for (const entry of [...inflight]) {
-      if (matches(entry.request)) entry.abort.abort();
+      if (isRead(entry.request) && matches(entry.request)) entry.abort.abort();
     }
   }
 
@@ -327,7 +328,7 @@
     const ids = new Set([...inflight].map((entry) => entry.request.clientId).filter(Boolean));
     await Promise.all(
       [...ids].map(async (id) => {
-        if (!(await self.clients.get(id))) release((request) => request.clientId === id && isRead(request));
+        if (!(await self.clients.get(id))) releaseReads((request) => request.clientId === id);
       }),
     );
   }
@@ -342,14 +343,13 @@
   }
 
   // pyfltr: allow-comment 応答が遅いだけの画面を打ち切らないよう、小さな応答も届かない時だけ接続を空ける。
-  // pyfltr: allow-comment 更新系の要求は、結果が分からなくなるため打ち切らない。
   async function watchNavigation(request) {
     await new Promise((resolve) => setTimeout(resolve, NAVIGATION_WAIT));
     const waiting = () => [...inflight].some((entry) => entry.request === request);
     if (!waiting() || (await reachable())) return;
-    release((other) => other !== request && isRead(other));
+    releaseReads((other) => other !== request);
     if (!waiting() || (await reachable())) return;
-    release((other) => other === request);
+    releaseReads((other) => other === request);
   }
 
   async function transport(request, config) {
@@ -574,7 +574,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
         redirect: request.redirect,
         mode: request.mode,
-        clientId: event.clientId,
+        clientId: request.mode === "navigate" ? event.resultingClientId : event.clientId,
       };
       if (request.mode === "navigate") {
         void releaseClosedClients();

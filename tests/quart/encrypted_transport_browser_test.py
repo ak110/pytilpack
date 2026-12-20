@@ -716,6 +716,51 @@ async def test_stalled_reads_do_not_block_navigation(close_page: bool, navigatio
 
 
 @pytest.mark.asyncio
+async def test_navigation_of_closed_page_is_released() -> None:
+    site = _make_site()
+    site.recorder.navigation_wait = 60000
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        site.recorder.fault = "stall"
+        waiting = await context.new_page()
+        loading = asyncio.create_task(waiting.goto(site.base_url + "/search?q=1"))
+        await _wait_until(lambda: any(exchange.stalled for exchange in site.recorder.exchanges))
+        stalled = next(exchange for exchange in site.recorder.exchanges if exchange.stalled)
+        site.recorder.fault = None
+
+        await page.reload()
+        await page.wait_for_selector("#title")
+        assert not stalled.disconnected
+        await waiting.close()
+        with contextlib.suppress(playwright_api.Error):
+            await loading
+        await page.reload()
+        await _wait_until(lambda: stalled.disconnected)
+
+
+@pytest.mark.asyncio
+async def test_form_submission_is_not_interrupted() -> None:
+    site = _make_site()
+    site.recorder.navigation_wait = 200
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        await page.goto(site.base_url + "/form")
+        await page.fill("#x", "MARK-FORM")
+        site.recorder.fault = "stall-all"
+        await page.evaluate("document.querySelector('form').requestSubmit()")
+        await _wait_until(lambda: sum(exchange.stalled for exchange in site.recorder.exchanges) >= 3)
+        submission = next(exchange for exchange in site.recorder.exchanges if exchange.stalled)
+        await asyncio.sleep(1)
+        assert not submission.disconnected
+
+        site.recorder.fault = None
+        site.recorder.resume = True
+        await page.wait_for_selector("#result")
+        assert await page.inner_text("#result") == "MARK-FORM"
+        assert site.calls["form_post"] == 1
+
+
+@pytest.mark.asyncio
 async def test_stalled_key_request_is_retried() -> None:
     site = _make_site()
     site.recorder.navigation_wait = 500
