@@ -67,18 +67,7 @@ class _Recorder:
         self.exchanges: list[_Exchange] = []
         self.fault: str | None = None
         self.resume = False
-        self.navigation_wait: int | None = None
-        self.stall_next_config = False
-
-    def _shorten_waits(self, message: dict[str, typing.Any], milliseconds: int) -> dict[str, typing.Any]:
-        if message["type"] == "http.response.start":
-            return dict(message, headers=[(name, value) for name, value in message["headers"] if name != b"content-length"])
-        body = message["body"]
-        for name in (b"NAVIGATION_WAIT", b"CONFIG_TIMEOUT"):
-            declaration = b"const %s = 5000;" % name
-            assert declaration in body
-            body = body.replace(declaration, b"const %s = %d;" % (name, milliseconds))
-        return dict(message, body=body)
+        self.config_stalls: list[str] = []
 
     async def _stall(self, exchange: _Exchange, receive: typing.Any) -> list[dict[str, typing.Any]] | None:
         messages = [await receive()]
@@ -112,9 +101,10 @@ class _Recorder:
             return message
 
         replay: list[dict[str, typing.Any]] = []
-        stall_config = self.stall_next_config and path.endswith("/__transport/config")
-        if stall_config:
-            self.stall_next_config = False
+        stall_config = path.endswith("/__transport/config") and bool(self.config_stalls)
+        if stall_config and self.config_stalls.pop(0) == "body":
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"{", "more_body": True})
         if stall_config or self.fault == "stall-all" or (self.fault == "stall" and path.endswith("/__transport")):
             messages = await self._stall(exchange, recording_receive)
             if messages is None:
@@ -132,8 +122,6 @@ class _Recorder:
             return
 
         async def recording_send(message: dict[str, typing.Any]) -> None:
-            if self.navigation_wait is not None and path.endswith("/__transport/sw.js"):
-                message = self._shorten_waits(message, self.navigation_wait)
             if message["type"] == "http.response.start":
                 exchange.status = message["status"]
                 exchange.response_headers = list(message.get("headers", []))
@@ -245,7 +233,7 @@ def _make_site(prefix: str = "", service_worker_script: str | None = None, exclu
     @app.route("/slow-page")
     async def slow_page():
         calls["slow_page"] += 1
-        await asyncio.sleep(2)
+        await asyncio.sleep(6)
         return "<p id='slow'>MARK-SLOW-PAGE</p>"
 
     @app.route("/health")
@@ -673,7 +661,7 @@ _HTTP1_CONNECTION_LIMIT = 6
 
 
 async def _wait_until(condition: typing.Callable[[], bool]) -> None:
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(20):
         while not condition():
             await asyncio.sleep(0.02)
 
@@ -699,16 +687,9 @@ def _engine(request: pytest.FixtureRequest) -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("close_page", "navigation_wait"),
-    [
-        (True, 60000),  # pyfltr: allow-comment 閉じた画面の解放だけで直ることを確かめるため、見守りを働かせない。
-        (False, 500),
-    ],
-)
-async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bool, navigation_wait: int) -> None:
+@pytest.mark.parametrize("close_page", [True, False])
+async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bool) -> None:
     site = _make_site()
-    site.recorder.navigation_wait = navigation_wait
     async with _serve(site), _browser(engine=engine) as context:
         page = await _open_established(context, site)
         write, *reads = await _fill_connections(page, site)
@@ -716,7 +697,7 @@ async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bo
             await page.close()
             page = await context.new_page()
 
-        await page.goto(site.base_url + "/", timeout=10000)
+        await page.goto(site.base_url + "/", timeout=8000 if close_page else 25000)
         await page.wait_for_selector("#title")
         await _wait_until(lambda: all(read.disconnected for read in reads))
         assert not write.disconnected
@@ -727,14 +708,17 @@ async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bo
 @pytest.mark.asyncio
 async def test_abandoned_navigations_do_not_interrupt_later_page(engine: str) -> None:
     site = _make_site()
-    site.recorder.navigation_wait = 500
     async with _serve(site), _browser(engine=engine) as context:
         page = await _open_established(context, site)
         site.recorder.fault = "stall"
         for count in range(1, _HTTP1_CONNECTION_LIMIT + 1):
             waiting = await context.new_page()
             loading = asyncio.create_task(waiting.goto(f"{site.base_url}/search?q={count}"))
-            await asyncio.sleep(0.1)
+
+            def arrived(expected: int = count) -> bool:
+                return sum(e.stalled for e in site.recorder.transport_posts()) == expected
+
+            await _wait_until(arrived)
             await waiting.close()
             with contextlib.suppress(playwright_api.Error):
                 await loading
@@ -742,14 +726,13 @@ async def test_abandoned_navigations_do_not_interrupt_later_page(engine: str) ->
         await page.close()
 
         page = await context.new_page()
-        await page.goto(site.base_url + "/", timeout=10000)
+        await page.goto(site.base_url + "/", timeout=25000)
         await page.wait_for_selector("#title")
 
 
 @pytest.mark.asyncio
 async def test_form_submission_is_not_interrupted() -> None:
     site = _make_site()
-    site.recorder.navigation_wait = 200
     async with _serve(site), _browser() as context:
         page = await _open_established(context, site)
         await page.goto(site.base_url + "/form")
@@ -758,7 +741,7 @@ async def test_form_submission_is_not_interrupted() -> None:
         await page.evaluate("document.querySelector('form').requestSubmit()")
         await _wait_until(lambda: sum(exchange.stalled for exchange in site.recorder.exchanges) >= 3)
         submission = next(exchange for exchange in site.recorder.exchanges if exchange.stalled)
-        await asyncio.sleep(1)
+        await _wait_until(lambda: sum(e.disconnected for e in site.recorder.exchanges) >= 2)
         assert not submission.disconnected
 
         site.recorder.fault = None
@@ -769,25 +752,28 @@ async def test_form_submission_is_not_interrupted() -> None:
 
 
 @pytest.mark.asyncio
-async def test_stalled_key_request_is_retried() -> None:
+@pytest.mark.parametrize("stalls", [["headers"], ["body"], ["body", "body"]])
+async def test_stalled_key_request_is_retried(stalls: list[str]) -> None:
     site = _make_site()
-    site.recorder.navigation_wait = 500
     async with _serve(site), _browser() as context:
         page = await _open_established(context, site)
         cdp = await context.new_cdp_session(page)
         await cdp.send("ServiceWorker.enable")
         await cdp.send("ServiceWorker.stopAllWorkers")
-        site.recorder.stall_next_config = True
-
-        await page.reload(timeout=10000)
-        await page.wait_for_selector("#title")
-        assert not site.recorder.stall_next_config
+        site.recorder.config_stalls = stalls.copy()
+        before = len(site.recorder.exchanges)
+        calls = site.calls["index"]
+        await page.reload()
+        success = len(stalls) == 1
+        await page.wait_for_selector("#title" if success else "#pytilpack-transport-reload")
+        assert sum(e.path.endswith("/__transport/config") for e in site.recorder.exchanges[before:]) == 2
+        assert site.calls["index"] == calls + int(success)
 
 
 @pytest.mark.asyncio
-async def test_slow_page_is_not_interrupted(engine: str) -> None:
+@pytest.mark.parametrize("stall_probe", [False, True])
+async def test_slow_page_is_not_interrupted(engine: str, stall_probe: bool) -> None:
     site = _make_site()
-    site.recorder.navigation_wait = 300
     async with _serve(site), _browser(engine=engine) as context:
         page = await _open_established(context, site)
         await page.evaluate(
@@ -800,6 +786,8 @@ async def test_slow_page_is_not_interrupted(engine: str) -> None:
         )
         await page.wait_for_function("window.messages.length === 1")
 
+        if stall_probe:
+            site.recorder.config_stalls = ["headers"]
         slow = await context.new_page()
         loading = asyncio.create_task(slow.goto(site.base_url + "/slow-page"))
         await _wait_until(lambda: site.calls["slow_page"] == 1)
@@ -808,19 +796,31 @@ async def test_slow_page_is_not_interrupted(engine: str) -> None:
         await loading
         assert await slow.inner_text("#slow") == "MARK-SLOW-PAGE"
         assert site.calls["slow_page"] == 1
+        if stall_probe:
+            await _wait_until(lambda: any(e.disconnected for e in site.recorder.exchanges if e.stalled))
         site.sse_continue.set()
         await page.wait_for_function("window.messages.length >= 2")
         assert (await page.evaluate("window.messages"))[:2] == ["MARK-SSE-1", "MARK-SSE-2"]
 
 
 @pytest.mark.asyncio
-async def test_unresponsive_server_shows_error_page() -> None:
+@pytest.mark.parametrize("reload_config", [False, True])
+async def test_unresponsive_server_shows_error_page(reload_config: bool) -> None:
     site = _make_site()
-    site.recorder.navigation_wait = 500
     async with _serve(site), _browser(locale="ja-JP") as context:
         page = await _open_established(context, site)
+        if reload_config:
+            cdp = await context.new_cdp_session(page)
+            await cdp.send("ServiceWorker.enable")
+            await cdp.send("ServiceWorker.stopAllWorkers")
+            site.recorder.config_stalls = ["headers"]
+            site.recorder.fault = "stall"
+        else:
+            site.recorder.fault = "stall-all"
+        loading = asyncio.create_task(page.reload(timeout=30000))
+        await _wait_until(lambda: any(e.stalled for e in site.recorder.transport_posts()))
         site.recorder.fault = "stall-all"
-        await page.reload(timeout=10000)
+        await loading
         await page.wait_for_selector("#pytilpack-transport-reload")
         site.recorder.fault = None
         site.recorder.resume = True

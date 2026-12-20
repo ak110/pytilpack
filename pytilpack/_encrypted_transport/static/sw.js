@@ -142,12 +142,19 @@
     return fetch(`${BASE}/config`, { cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(CONFIG_TIMEOUT) });
   }
 
+  async function readConfig() {
+    const response = await requestConfig();
+    if (!response.ok) throw new TransportError(`config: HTTP ${response.status}`);
+    return response.json();
+  }
+
   function loadConfig(force) {
     if (!configPromise || force) {
       const promise = (async () => {
-        const response = await requestConfig().catch(requestConfig);
-        if (!response.ok) throw new TransportError(`config: HTTP ${response.status}`);
-        const config = await response.json();
+        const config = await readConfig().catch((error) => {
+          if (error instanceof TransportError || error instanceof SyntaxError) throw error;
+          return readConfig();
+        });
         if (config.kem_id !== KEM_P256 || config.kdf_id !== KDF_HKDF_SHA256 || config.aead_id !== AEAD_AES_128_GCM) {
           throw new TransportError("unsupported key configuration");
         }
@@ -346,13 +353,11 @@
 
   // pyfltr: allow-comment 応答が遅いだけの画面を打ち切らないよう、小さな応答も届かない時だけ接続を空ける。
   // pyfltr: allow-comment 読み込みの途中で閉じた画面の見守りも残るため、後から始まった画面を打ち切らないよう、先に始まった読み取りに限る。
-  async function watchNavigation(request) {
+  async function watchNavigation(entry) {
     await new Promise((resolve) => setTimeout(resolve, NAVIGATION_WAIT));
-    const waiting = () => [...inflight].some((entry) => entry.request === request);
-    if (!waiting() || (await reachable())) return;
-    releaseReads((other) => other.order < request.order);
-    if (!waiting() || (await reachable())) return;
-    releaseReads((other) => other === request);
+    if (!inflight.has(entry) || (await reachable()) || !inflight.has(entry)) return;
+    releaseReads((other) => other.order < entry.request.order);
+    if (inflight.has(entry) && !(await reachable()) && inflight.has(entry) && isRead(entry.request)) entry.abort.abort();
   }
 
   async function transport(request, config) {
@@ -369,6 +374,7 @@
     const finish = () => inflight.delete(entry);
     abort.signal.addEventListener("abort", finish);
     inflight.add(entry);
+    if (request.mode === "navigate") void watchNavigation(entry);
     try {
       const response = await fetch(BASE, {
         method: "POST",
@@ -483,6 +489,7 @@
     event.waitUntil(
       (async () => {
         try {
+          data.request.order = ++requestCount;
           const response = await exchange(data.request, false);
           if (response.passthrough) {
             port.postMessage({ passthrough: response.passthrough });
@@ -580,10 +587,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         clientId: event.clientId,
         order: ++requestCount,
       };
-      if (request.mode === "navigate") {
-        void releaseClosedClients();
-        void watchNavigation(data);
-      }
+      if (request.mode === "navigate") void releaseClosedClients();
       const response = await toResponse(await exchange(data, true), data);
       if (request.mode !== "navigate" || response.body === null) return response;
       const body = await response.arrayBuffer();
