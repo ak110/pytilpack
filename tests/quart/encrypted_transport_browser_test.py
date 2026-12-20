@@ -716,29 +716,6 @@ async def test_stalled_reads_do_not_block_navigation(close_page: bool, navigatio
 
 
 @pytest.mark.asyncio
-async def test_navigation_of_closed_page_is_released() -> None:
-    site = _make_site()
-    site.recorder.navigation_wait = 60000
-    async with _serve(site), _browser() as context:
-        page = await _open_established(context, site)
-        site.recorder.fault = "stall"
-        waiting = await context.new_page()
-        loading = asyncio.create_task(waiting.goto(site.base_url + "/search?q=1"))
-        await _wait_until(lambda: any(exchange.stalled for exchange in site.recorder.exchanges))
-        stalled = next(exchange for exchange in site.recorder.exchanges if exchange.stalled)
-        site.recorder.fault = None
-
-        await page.reload()
-        await page.wait_for_selector("#title")
-        assert not stalled.disconnected
-        await waiting.close()
-        with contextlib.suppress(playwright_api.Error):
-            await loading
-        await page.reload()
-        await _wait_until(lambda: stalled.disconnected)
-
-
-@pytest.mark.asyncio
 async def test_form_submission_is_not_interrupted() -> None:
     site = _make_site()
     site.recorder.navigation_wait = 200
@@ -793,7 +770,11 @@ async def test_slow_page_is_not_interrupted() -> None:
         await page.wait_for_function("window.messages.length === 1")
 
         slow = await context.new_page()
-        await slow.goto(site.base_url + "/slow-page")
+        loading = asyncio.create_task(slow.goto(site.base_url + "/slow-page"))
+        await _wait_until(lambda: site.calls["slow_page"] == 1)
+        other = await _open_established(context, site)
+        await other.close()
+        await loading
         assert await slow.inner_text("#slow") == "MARK-SLOW-PAGE"
         assert site.calls["slow_page"] == 1
         site.sse_continue.set()

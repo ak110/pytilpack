@@ -324,6 +324,7 @@
     }
   }
 
+  // pyfltr: allow-comment 画面遷移の要求は対象にしない。Firefoxのclients.getは、読み込み中の画面と閉じた画面を区別しない。
   async function releaseClosedClients() {
     const ids = new Set([...inflight].map((entry) => entry.request.clientId).filter(Boolean));
     await Promise.all(
@@ -574,7 +575,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
         redirect: request.redirect,
         mode: request.mode,
-        clientId: request.mode === "navigate" ? event.resultingClientId : event.clientId,
+        clientId: event.clientId,
       };
       if (request.mode === "navigate") {
         void releaseClosedClients();
