@@ -135,12 +135,17 @@
   }
 
 
+  const CONFIG_TIMEOUT = 5000;
   let configPromise = null;
+
+  function requestConfig() {
+    return fetch(`${BASE}/config`, { cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(CONFIG_TIMEOUT) });
+  }
 
   function loadConfig(force) {
     if (!configPromise || force) {
       const promise = (async () => {
-        const response = await fetch(`${BASE}/config`, { cache: "no-store", credentials: "same-origin" });
+        const response = await requestConfig().catch(requestConfig);
         if (!response.ok) throw new TransportError(`config: HTTP ${response.status}`);
         const config = await response.json();
         if (config.kem_id !== KEM_P256 || config.kdf_id !== KDF_HKDF_SHA256 || config.aead_id !== AEAD_AES_128_GCM) {
@@ -270,7 +275,7 @@
     }
   }
 
-  async function parseResponse(chunks, abort) {
+  async function parseResponse(chunks, abort, finish) {
     const queue = new ByteQueue(chunks);
     if ((await queue.varint()) !== 3) throw new TransportError("unexpected response framing");
     let status;
@@ -289,8 +294,10 @@
           }
           await readFields(queue);
           if ((await queue.readToEnd()).some((byte) => byte !== 0)) throw new TransportError("trailing data");
+          finish();
           controller.close();
         } catch (error) {
+          abort.abort();
           controller.error(error);
         }
       },
@@ -302,6 +309,49 @@
   }
 
 
+  const NAVIGATION_WAIT = 5000;
+
+  // pyfltr: allow-comment ブラウザは、画面を閉じてもService Workerの通信を打ち切らない。
+  // pyfltr: allow-comment 応答の来ない通信がHTTP/1.1の同時接続の上限（1サーバーあたり6本）を占めると次の画面遷移を送れないため、依頼した画面を記録して打ち切る。
+  const inflight = new Set();
+
+  const isRead = (request) => request.method === "GET" || request.method === "HEAD";
+
+  function release(matches) {
+    for (const entry of [...inflight]) {
+      if (matches(entry.request)) entry.abort.abort();
+    }
+  }
+
+  async function releaseClosedClients() {
+    const ids = new Set([...inflight].map((entry) => entry.request.clientId).filter(Boolean));
+    await Promise.all(
+      [...ids].map(async (id) => {
+        if (!(await self.clients.get(id))) release((request) => request.clientId === id && isRead(request));
+      }),
+    );
+  }
+
+  async function reachable() {
+    try {
+      await requestConfig();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // pyfltr: allow-comment 応答が遅いだけの画面を打ち切らないよう、小さな応答も届かない時だけ接続を空ける。
+  // pyfltr: allow-comment 更新系の要求は、結果が分からなくなるため打ち切らない。
+  async function watchNavigation(request) {
+    await new Promise((resolve) => setTimeout(resolve, NAVIGATION_WAIT));
+    const waiting = () => [...inflight].some((entry) => entry.request === request);
+    if (!waiting() || (await reachable())) return;
+    release((other) => other !== request && isRead(other));
+    if (!waiting() || (await reachable())) return;
+    release((other) => other === request);
+  }
+
   async function transport(request, config) {
     const sender = await setupSender(config);
     const plaintext = encodeRequest(request);
@@ -312,21 +362,30 @@
     }
     parts.push(Uint8Array.of(0), await sender.seal(FINAL, EMPTY));
     const abort = new AbortController();
-    const response = await fetch(BASE, {
-      method: "POST",
-      body: concat(...parts),
-      headers: { "content-type": "message/ohttp-chunked-req", "x-transport-version": VERSION },
-      credentials: "same-origin",
-      cache: "no-store",
-      redirect: "error",
-      signal: abort.signal,
-    });
-    const reject = response.headers.get("x-transport-reject");
-    if (reject) throw new Rejected(reject);
-    if (response.status !== 200 || response.headers.get("content-type") !== "message/ohttp-chunked-res") {
-      throw new TransportError(`transport: HTTP ${response.status}`);
+    const entry = { request, abort };
+    const finish = () => inflight.delete(entry);
+    abort.signal.addEventListener("abort", finish);
+    inflight.add(entry);
+    try {
+      const response = await fetch(BASE, {
+        method: "POST",
+        body: concat(...parts),
+        headers: { "content-type": "message/ohttp-chunked-req", "x-transport-version": VERSION },
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        signal: abort.signal,
+      });
+      const reject = response.headers.get("x-transport-reject");
+      if (reject) throw new Rejected(reject);
+      if (response.status !== 200 || response.headers.get("content-type") !== "message/ohttp-chunked-res") {
+        throw new TransportError(`transport: HTTP ${response.status}`);
+      }
+      return await parseResponse(openResponseChunks(response.body, sender), abort, finish);
+    } catch (error) {
+      abort.abort();
+      throw error;
     }
-    return parseResponse(openResponseChunks(response.body, sender), abort);
   }
 
   async function send(request, allowResend) {
@@ -515,7 +574,12 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
         redirect: request.redirect,
         mode: request.mode,
+        clientId: event.clientId,
       };
+      if (request.mode === "navigate") {
+        void releaseClosedClients();
+        void watchNavigation(data);
+      }
       const response = await toResponse(await exchange(data, true), data);
       if (request.mode !== "navigate" || response.body === null) return response;
       const body = await response.arrayBuffer();

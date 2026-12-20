@@ -49,6 +49,8 @@ class _Exchange:
     status: int = 0
     response_headers: list[tuple[bytes, bytes]] = dataclasses.field(default_factory=list)
     response_body: bytearray = dataclasses.field(default_factory=bytearray)
+    stalled: bool = False
+    disconnected: bool = False
 
     def raw(self) -> bytes:
         parts = [self.method.encode(), self.path.encode(), self.query, bytes(self.request_body), bytes(self.response_body)]
@@ -63,6 +65,33 @@ class _Recorder:
         self.prefix = prefix
         self.exchanges: list[_Exchange] = []
         self.fault: str | None = None
+        self.resume = False
+        self.navigation_wait: int | None = None
+        self.stall_next_config = False
+
+    def _shorten_waits(self, message: dict[str, typing.Any], milliseconds: int) -> dict[str, typing.Any]:
+        if message["type"] == "http.response.start":
+            return dict(message, headers=[(name, value) for name, value in message["headers"] if name != b"content-length"])
+        body = message["body"]
+        for name in (b"NAVIGATION_WAIT", b"CONFIG_TIMEOUT"):
+            declaration = b"const %s = 5000;" % name
+            assert declaration in body
+            body = body.replace(declaration, b"const %s = %d;" % (name, milliseconds))
+        return dict(message, body=body)
+
+    async def _stall(self, exchange: _Exchange, receive: typing.Any) -> list[dict[str, typing.Any]] | None:
+        messages = [await receive()]
+        while messages[-1].get("more_body", False):
+            messages.append(await receive())
+        exchange.stalled = True
+        disconnect = asyncio.create_task(receive())
+        while not self.resume and not disconnect.done():
+            await asyncio.sleep(0.02)
+        if disconnect.done():
+            exchange.disconnected = True
+            return None
+        disconnect.cancel()
+        return messages
 
     async def __call__(self, scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
         if scope["type"] != "http":
@@ -81,6 +110,19 @@ class _Recorder:
             exchange.request_body += message.get("body", b"")
             return message
 
+        replay: list[dict[str, typing.Any]] = []
+        stall_config = self.stall_next_config and path.endswith("/__transport/config")
+        if stall_config:
+            self.stall_next_config = False
+        if stall_config or self.fault == "stall-all" or (self.fault == "stall" and path.endswith("/__transport")):
+            messages = await self._stall(exchange, recording_receive)
+            if messages is None:
+                return
+            replay = messages
+
+        async def replaying_receive():
+            return replay.pop(0) if replay else await recording_receive()
+
         fault = self.fault if path.endswith("/__transport") else None
         if fault in ("404", "503"):
             await recording_receive()
@@ -89,6 +131,8 @@ class _Recorder:
             return
 
         async def recording_send(message: dict[str, typing.Any]) -> None:
+            if self.navigation_wait is not None and path.endswith("/__transport/sw.js"):
+                message = self._shorten_waits(message, self.navigation_wait)
             if message["type"] == "http.response.start":
                 exchange.status = message["status"]
                 exchange.response_headers = list(message.get("headers", []))
@@ -98,7 +142,7 @@ class _Recorder:
                 exchange.response_body += bytes(message.get("body", b""))
             await send(message)
 
-        await self.target(scope, recording_receive, recording_send)
+        await self.target(scope, replaying_receive, recording_send)
 
     def dump(self) -> bytes:
         return b"\n".join(exchange.raw() for exchange in self.exchanges)
@@ -196,6 +240,12 @@ def _make_site(prefix: str = "", service_worker_script: str | None = None, exclu
     async def index():
         calls["index"] += 1
         return "<html><body><h1 id='title'>MARK-INDEX-BODY</h1></body></html>"
+
+    @app.route("/slow-page")
+    async def slow_page():
+        calls["slow_page"] += 1
+        await asyncio.sleep(2)
+        return "<p id='slow'>MARK-SLOW-PAGE</p>"
 
     @app.route("/health")
     async def health():
@@ -615,6 +665,110 @@ async def test_no_automatic_resend_on_failure(fault: str, locale: str) -> None:
         assert await page.get_by_role("button", name="再読み込み" if locale == "ja-JP" else "Reload").is_visible()
         assert ("URLは暗号化されず" if locale == "ja-JP" else "URL is sent unencrypted") in await page.inner_text("body")
         assert "MARK-INDEX-BODY" not in await page.content()
+
+
+_HTTP1_CONNECTION_LIMIT = 6
+
+
+async def _wait_until(condition: typing.Callable[[], bool]) -> None:
+    async with asyncio.timeout(10):
+        while not condition():
+            await asyncio.sleep(0.02)
+
+
+async def _fill_connections(page, site: _Site) -> list[_Exchange]:
+    def stalled() -> list[_Exchange]:
+        return [exchange for exchange in site.recorder.exchanges if exchange.stalled]
+
+    site.recorder.fault = "stall"
+    await page.evaluate("void fetch('/api/count', {method: 'POST'}).catch(() => {})")
+    await _wait_until(lambda: len(stalled()) == 1)
+    await page.evaluate("for (let i = 0; i < 12; i++) void fetch('/search?q=' + i).catch(() => {})")
+    await _wait_until(lambda: len(stalled()) == _HTTP1_CONNECTION_LIMIT)
+    site.recorder.fault = None
+    return stalled()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("close_page", "navigation_wait"),
+    [
+        (True, 60000),  # pyfltr: allow-comment 閉じた画面の解放だけで直ることを確かめるため、見守りを働かせない。
+        (False, 500),
+    ],
+)
+async def test_stalled_reads_do_not_block_navigation(close_page: bool, navigation_wait: int) -> None:
+    site = _make_site()
+    site.recorder.navigation_wait = navigation_wait
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        write, *reads = await _fill_connections(page, site)
+        if close_page:
+            await page.close()
+            page = await context.new_page()
+
+        await page.goto(site.base_url + "/", timeout=10000)
+        await page.wait_for_selector("#title")
+        await _wait_until(lambda: all(read.disconnected for read in reads))
+        assert not write.disconnected
+        site.recorder.resume = True
+        await _wait_until(lambda: site.calls["api_count"] == 1)
+
+
+@pytest.mark.asyncio
+async def test_stalled_key_request_is_retried() -> None:
+    site = _make_site()
+    site.recorder.navigation_wait = 500
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        cdp = await context.new_cdp_session(page)
+        await cdp.send("ServiceWorker.enable")
+        await cdp.send("ServiceWorker.stopAllWorkers")
+        site.recorder.stall_next_config = True
+
+        await page.reload(timeout=10000)
+        await page.wait_for_selector("#title")
+        assert not site.recorder.stall_next_config
+
+
+@pytest.mark.asyncio
+async def test_slow_page_is_not_interrupted() -> None:
+    site = _make_site()
+    site.recorder.navigation_wait = 300
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        await page.evaluate(
+            """() => {
+              window.messages = [];
+              const source = new EventSource("/events?tag=MARK-SSE");
+              source.onmessage = (event) => window.messages.push(event.data);
+              source.onerror = () => window.messages.push("error");
+            }"""
+        )
+        await page.wait_for_function("window.messages.length === 1")
+
+        slow = await context.new_page()
+        await slow.goto(site.base_url + "/slow-page")
+        assert await slow.inner_text("#slow") == "MARK-SLOW-PAGE"
+        assert site.calls["slow_page"] == 1
+        site.sse_continue.set()
+        await page.wait_for_function("window.messages.length >= 2")
+        assert (await page.evaluate("window.messages"))[:2] == ["MARK-SSE-1", "MARK-SSE-2"]
+
+
+@pytest.mark.asyncio
+async def test_unresponsive_server_shows_error_page() -> None:
+    site = _make_site()
+    site.recorder.navigation_wait = 500
+    async with _serve(site), _browser(locale="ja-JP") as context:
+        page = await _open_established(context, site)
+        site.recorder.fault = "stall-all"
+        await page.reload(timeout=10000)
+        await page.wait_for_selector("#pytilpack-transport-reload")
+        site.recorder.fault = None
+        site.recorder.resume = True
+        await page.get_by_role("button", name="再読み込み").click()
+        await page.wait_for_selector("#title")
 
 
 @pytest.mark.asyncio
