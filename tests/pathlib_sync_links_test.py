@@ -136,6 +136,14 @@ def _cli_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_sync(entry: str, src: pathlib.Path, dst: pathlib.Path, *, delete: bool = False) -> None:
+    if entry == "api":
+        pytilpack.pathlib.sync(src, dst, delete=delete)
+    else:
+        args = _cli_parser().parse_args(["sync", str(src), str(dst), *(["--delete"] if delete else [])])
+        pytilpack.cli.sync.run(args)
+
+
 def _outside(snapshot: Snapshot, dst_rel: str) -> Snapshot:
     return {k: v for k, v in snapshot.items() if k != dst_rel and not k.startswith(f"{dst_rel}/")}
 
@@ -215,11 +223,7 @@ def _run(case: Case, base: pathlib.Path) -> str | None:
 
     error: Exception | None = None
     try:
-        if case.entry == "api":
-            pytilpack.pathlib.sync(src, dst, delete=case.delete)
-        else:
-            args = _cli_parser().parse_args(["sync", str(src), str(dst), *(["--delete"] if case.delete else [])])
-            pytilpack.cli.sync.run(args)
+        _run_sync(case.entry, src, dst, delete=case.delete)
     except Exception as e:
         error = e
 
@@ -301,7 +305,8 @@ def test_sync_never_changes_outside_destination(
 
 
 @pytest.mark.parametrize("dst_state", ["none", "file", "dir"])
-def test_sync_file_root(tmp_path: pathlib.Path, dst_state: str) -> None:
+@pytest.mark.parametrize("entry", ["api", "cli"])
+def test_sync_file_root(tmp_path: pathlib.Path, entry: str, dst_state: str) -> None:
     base = tmp_path.resolve()
     (base / "outside_file").write_text("outside")
     src = base / "src.txt"
@@ -315,15 +320,17 @@ def test_sync_file_root(tmp_path: pathlib.Path, dst_state: str) -> None:
         (dst / "c").write_text("c")
     before = _outside(_snapshot(base), dst.relative_to(base).as_posix())
 
-    pytilpack.pathlib.sync(src, dst)
+    _run_sync(entry, src, dst)
 
     after = _outside(_snapshot(base), dst.relative_to(base).as_posix())
-    after.pop("missing_parent", None)
-    assert after == before
+    allowed_new = {"missing_parent"} if dst_state == "none" else set()
+    assert not _outside_violations(before, after, allowed_new)
+    assert not dst.is_symlink()
     assert dst.read_text() == "src"
 
 
-def test_sync_file_root_inside_destination_is_rejected(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("entry", ["api", "cli"])
+def test_sync_file_root_inside_destination_is_rejected(tmp_path: pathlib.Path, entry: str) -> None:
     dst = tmp_path / "dst"
     dst.mkdir()
     src = dst / "src.txt"
@@ -331,13 +338,14 @@ def test_sync_file_root_inside_destination_is_rejected(tmp_path: pathlib.Path) -
     before = _snapshot(tmp_path)
 
     with pytest.raises(ValueError, match="コピー元がコピー先の内側"):
-        pytilpack.pathlib.sync(src, dst)
+        _run_sync(entry, src, dst)
 
     assert _snapshot(tmp_path) == before
 
 
 @pytest.mark.parametrize("delete", [False, True])
-def test_sync_follows_destination_root_link(tmp_path: pathlib.Path, delete: bool) -> None:
+@pytest.mark.parametrize("entry", ["api", "cli"])
+def test_sync_follows_destination_root_link(tmp_path: pathlib.Path, entry: str, delete: bool) -> None:
     base = tmp_path.resolve()
     if not _symlinks_available(base):
         pytest.skip("シンボリックリンクを作成できない環境のため")
@@ -351,23 +359,24 @@ def test_sync_follows_destination_root_link(tmp_path: pathlib.Path, delete: bool
     link_root = base / "link_root"
     link_root.symlink_to(real_root, target_is_directory=True)
     before = _outside(_snapshot(base), "real_root")
+    expected = _expected_dst(src, _snapshot(real_root), delete)
 
-    pytilpack.pathlib.sync(src, link_root, delete=delete)
+    _run_sync(entry, src, link_root, delete=delete)
 
     assert _outside(_snapshot(base), "real_root") == before
     assert link_root.is_symlink()
-    assert (real_root / "a").read_text() == "a"
-    assert (real_root / "extra").exists() is not delete
+    assert _snapshot(real_root) == expected
 
 
-def test_sync_keeps_regular_file_with_matching_mtime(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("entry", ["api", "cli"])
+def test_sync_keeps_regular_file_with_matching_mtime(tmp_path: pathlib.Path, entry: str) -> None:
     src = tmp_path / "src.txt"
     dst = tmp_path / "dst.txt"
     src.write_text("src")
     dst.write_text("dst")
     os.utime(dst, ns=(src.stat().st_atime_ns, src.stat().st_mtime_ns))
+    before = _snapshot(tmp_path)
 
-    pytilpack.pathlib.sync(src, dst)
+    _run_sync(entry, src, dst)
 
-    assert src.read_text() == "src"
-    assert dst.read_text() == "dst"
+    assert _snapshot(tmp_path) == before
