@@ -32,14 +32,8 @@ class RetryAsyncClient(httpx.AsyncClient):
 
     @typing.override
     async def request(self, method: str, url: httpx.URL | str, **kwargs) -> httpx.Response:
-        request_func = super().request
-
-        class _RawAsyncClient(httpx.AsyncClient):
-            async def request(self, method: str, url: httpx.URL | str, **kwargs) -> httpx.Response:
-                return await request_func(method, url, **kwargs)
-
-        return await arequest_with_retry(
-            _RawAsyncClient(),
+        return await _request_with_retry(
+            super().request,
             method,
             url,
             max_retries=self.max_retries,
@@ -63,10 +57,35 @@ async def arequest_with_retry(
     max_jitter: float = 0.5,
     **kwargs,
 ) -> httpx.Response:
+    return await _request_with_retry(
+        client.request,
+        method,
+        url,
+        max_retries=max_retries,
+        initial_delay=initial_delay,
+        exponential_base=exponential_base,
+        max_delay=max_delay,
+        max_jitter=max_jitter,
+        **kwargs,
+    )
+
+
+async def _request_with_retry(
+    request: typing.Callable[..., typing.Awaitable[httpx.Response]],
+    method: str,
+    url: httpx.URL | str,
+    *,
+    max_retries: int,
+    initial_delay: float,
+    exponential_base: float,
+    max_delay: float,
+    max_jitter: float,
+    **kwargs,
+) -> httpx.Response:
     last_response: httpx.Response | None = None
     backoff = _retry.Backoff(initial_delay, exponential_base, max_delay, max_jitter)
     for attempt in range(1, max_retries + 1):
-        resp = await client.request(method, url, **kwargs)
+        resp = await request(method, url, **kwargs)
         last_response = resp
         if resp.status_code != 429:
             break

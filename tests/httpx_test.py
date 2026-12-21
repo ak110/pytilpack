@@ -1,4 +1,5 @@
 import types
+import typing
 
 import httpx
 import pytest
@@ -30,6 +31,7 @@ def _waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 )
 async def test_retry_async_client(
     waits: list[float],
+    monkeypatch: pytest.MonkeyPatch,
     statuses: list[int],
     retry_after: str | None,
     attempts: int,
@@ -45,11 +47,20 @@ async def test_retry_async_client(
         return httpx.Response(status, headers=headers, json={"status": status})
 
     url = "https://example.com/test?mode=retry"
+    created: list[object] = []
+    original_init = httpx.AsyncClient.__init__
+
+    def counting_init(self: httpx.AsyncClient, *args: typing.Any, **kwargs: typing.Any) -> None:
+        created.append(self)
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", counting_init)
     async with pytilpack.httpx.RetryAsyncClient(
         transport=httpx.MockTransport(respond), max_retries=attempts, initial_delay=0.01, max_jitter=0
     ) as client:
         response = await client.get("https://example.com/test", params={"mode": "retry"})
 
+    assert len(created) == 1
     assert response.status_code == expected_status
     assert response.json() == {"status": expected_status}
     assert sent == [(url, completed_waits) for completed_waits in range(len(statuses))]
