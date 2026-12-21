@@ -122,7 +122,7 @@ def _calculate_high_detail_image_token_cost(width: int, height: int) -> int:
 def _get_image_dims(image: str) -> tuple[int, int]:
     url_regex = r"https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)"
     if re.match(url_regex, image):
-        response = httpx.get(image)
+        response = httpx.get(image, follow_redirects=True)
         response.raise_for_status()
         content = response.content
     elif re.match(r"data:image\/\w+;base64", image):

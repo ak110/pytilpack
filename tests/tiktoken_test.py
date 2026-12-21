@@ -245,3 +245,18 @@ def test_num_tokens_from_tools() -> None:
     with pytest.warns(DeprecationWarning, match="num_tokens_for_tools"):
         count = pytilpack.tiktoken.num_tokens_from_tools(encoding, [_WEATHER_TOOL])
     assert count == pytilpack.tiktoken.num_tokens_for_tools("gpt-4o", [_WEATHER_TOOL], encoding=encoding)
+
+
+def test_get_image_dims_follows_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+    with io.BytesIO() as buffer:
+        PIL.Image.new("RGB", (3, 2)).save(buffer, format="PNG")
+        content = buffer.getvalue()
+
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        calls.append(kwargs)
+        return httpx.Response(200, content=content, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    assert pytilpack.tiktoken._get_image_dims("https://example.com/a.png") == (3, 2)  # pylint: disable=protected-access
+    assert calls == [{"follow_redirects": True}]
