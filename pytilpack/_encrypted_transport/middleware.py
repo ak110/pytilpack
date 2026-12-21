@@ -1,4 +1,5 @@
 __lazy_modules__ = [
+    "asyncio",
     "base64",
     "collections.abc",
     "hashlib",
@@ -13,6 +14,7 @@ __lazy_modules__ = [
     "urllib.parse",
 ]
 
+import asyncio
 import base64
 import collections.abc
 import hashlib
@@ -126,6 +128,7 @@ class EncryptedTransportMiddleware:
         service_worker_script_file: str | os.PathLike[str] | None = None,
         uninstall: bool = False,
         get_max_body_size: collections.abc.Callable[[], int | None] | None = None,
+        get_body_timeout: collections.abc.Callable[[], float | None] | None = None,
     ) -> None:
         if service_worker_script is not None and service_worker_script_file is not None:
             raise ValueError("service_worker_scriptとservice_worker_script_fileはどちらか一方だけを指定する")
@@ -141,6 +144,7 @@ class EncryptedTransportMiddleware:
         )
         self.uninstall = uninstall
         self.get_max_body_size = get_max_body_size
+        self.get_body_timeout = get_body_timeout
         self.protocol_version = PROTOCOL_VERSION
         self._keys: tuple[bytes, _KeyPair] | None = None
 
@@ -179,12 +183,16 @@ class EncryptedTransportMiddleware:
         if self.uninstall or self._is_excluded(path, root):
             await self.app(scope, receive, send)
             return
-        await _drain(receive)
+        close = await self._drain(scope, receive)
         if _is_navigation(scope):
-            await self._send_text(send, 200, self._bootstrap_page(root), "text/html; charset=utf-8")
+            await self._send_text(send, 200, self._bootstrap_page(root), "text/html; charset=utf-8", close)
         else:
             await self._send_text(
-                send, 403, "This resource is available only through the encrypted transport.\n", "text/plain; charset=utf-8"
+                send,
+                403,
+                "This resource is available only through the encrypted transport.\n",
+                "text/plain; charset=utf-8",
+                close,
             )
 
     def _is_excluded(self, path: str, root: str) -> bool:
@@ -246,48 +254,84 @@ class EncryptedTransportMiddleware:
         await send({"type": "http.response.start", "status": status, "headers": headers})
         await send({"type": "http.response.body", "body": body, "more_body": False})
 
-    async def _reject(self, send: Send, reason: str) -> None:
+    async def _reject(self, send: Send, reason: str, extra_headers: list[tuple[bytes, bytes]] | None = None) -> None:
         await self._send_text(
-            send, 400, f"rejected: {reason}\n", "text/plain; charset=utf-8", [(REJECT_HEADER, reason.encode("ascii"))]
+            send,
+            400,
+            f"rejected: {reason}\n",
+            "text/plain; charset=utf-8",
+            [(REJECT_HEADER, reason.encode("ascii")), *(extra_headers or [])],
         )
+
+    def _max_body_size(self) -> int | None:
+        return self.get_max_body_size() if self.get_max_body_size is not None else None
+
+    def _body_timeout(self) -> float | None:
+        return self.get_body_timeout() if self.get_body_timeout is not None else None
+
+    async def _drain(self, scope: Scope, receive: Receive) -> list[tuple[bytes, bytes]]:
+        max_body_size = self._max_body_size()
+        received = 0
+        try:
+            async with asyncio.timeout(self._body_timeout()):
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect" or not message.get("more_body", False):
+                        return []
+                    received += len(message.get("body", b""))
+                    if max_body_size is not None and received > max_body_size:
+                        return _close_headers(scope)
+        except TimeoutError:
+            return _close_headers(scope)
 
     async def _handle_transport(self, scope: Scope, receive: Receive, send: Send, root: str) -> None:
         if scope["method"] != "POST":
-            await _drain(receive)
-            await self._send_text(send, 405, "method not allowed\n", "text/plain; charset=utf-8", [(b"allow", b"POST")])
+            close = await self._drain(scope, receive)
+            await self._send_text(send, 405, "method not allowed\n", "text/plain; charset=utf-8", [(b"allow", b"POST"), *close])
             return
         headers = dict(scope["headers"])
         if headers.get(VERSION_HEADER, b"").decode("latin-1") != self.protocol_version:
-            await _drain(receive)
-            await self._reject(send, "version")
+            close = await self._drain(scope, receive)
+            await self._reject(send, "version", close)
             return
         key_pair = self.key_pair()
         decapsulator = chunked.RequestDecapsulator({key_pair.key_id: (_SUITE, key_pair.private_key)})
-        max_body_size = self.get_max_body_size() if self.get_max_body_size is not None else None
+        max_body_size = self._max_body_size()
         received = 0
         plaintext = bytearray()
         failed = False
         disconnected = False
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                disconnected = True
-                break
-            data = message.get("body", b"")
-            received += len(data)
-            if max_body_size is not None and received > max_body_size:
-                if message.get("more_body", False):
-                    await _drain(receive)
-                await self._send_text(send, 413, "request too large\n", "text/plain; charset=utf-8")
-                return
-            if not failed:
-                try:
-                    for chunk in decapsulator.feed(data):
-                        plaintext += chunk
-                except chunked.FormatError:
-                    failed = True
-            if not message.get("more_body", False):
-                break
+        too_large = False
+        try:
+            async with asyncio.timeout(self._body_timeout()):
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        disconnected = True
+                        break
+                    data = message.get("body", b"")
+                    received += len(data)
+                    if max_body_size is not None and received > max_body_size:
+                        too_large = message.get("more_body", False)
+                        if not too_large:
+                            await self._send_text(send, 413, "request too large\n", "text/plain; charset=utf-8")
+                            return
+                        break
+                    if not failed:
+                        try:
+                            for chunk in decapsulator.feed(data):
+                                plaintext += chunk
+                        except chunked.FormatError:
+                            failed = True
+                    if not message.get("more_body", False):
+                        break
+        except TimeoutError:
+            await self._send_text(send, 408, "request timeout\n", "text/plain; charset=utf-8", _close_headers(scope))
+            return
+        if too_large:
+            # pyfltr: allow-comment 残りの本文は読まず、接続を閉じて上限を超えた送信が接続を占めないようにする。
+            await self._send_text(send, 413, "request too large\n", "text/plain; charset=utf-8", _close_headers(scope))
+            return
         if disconnected:
             return
         if not failed:
@@ -377,11 +421,11 @@ class EncryptedTransportMiddleware:
             )
 
 
-async def _drain(receive: Receive) -> None:
-    while True:
-        message = await receive()
-        if message["type"] == "http.disconnect" or not message.get("more_body", False):
-            return
+def _close_headers(scope: Scope) -> list[tuple[bytes, bytes]]:
+    # pyfltr: allow-comment HTTP/2以降は接続ごとのヘッダーを禁じるため、HTTP/1.xにだけ付ける。
+    if scope.get("http_version", "1.1") in ("1.0", "1.1"):
+        return [(b"connection", b"close")]
+    return []
 
 
 def _is_navigation(scope: Scope) -> bool:

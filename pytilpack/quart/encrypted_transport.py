@@ -34,6 +34,7 @@ class EncryptedTransport(middleware.EncryptedTransportMiddleware):
             service_worker_script_file=service_worker_script_file,
             uninstall=uninstall,
             get_max_body_size=get_max_body_size,
+            get_body_timeout=lambda: quartapp.config.get("BODY_TIMEOUT"),
         )
 
     async def __call__(

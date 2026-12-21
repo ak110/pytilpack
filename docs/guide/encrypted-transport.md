@@ -219,4 +219,5 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app, uninstall=True)
 - 暗号化した応答はブラウザのHTTPキャッシュに載らない。
   静的ファイルを対象外のパスにすれば通常のキャッシュが有効になるが、暗号化されなくなる。
 - 要求の本文はService Worker内で全体を読んでから暗号化し、サーバー側も全体を復号してからアプリへ渡す。
-  受け付ける大きさの上限はQuartの`MAX_CONTENT_LENGTH`に従う。
+  受け付ける大きさの上限はQuartの`MAX_CONTENT_LENGTH`に従い、超えた時は残りを受信せずに413を返して接続を閉じる。
+  本文の受信はQuartの`BODY_TIMEOUT`（既定60秒）で打ち切り、受付パスへの要求には408を返して接続を閉じる。

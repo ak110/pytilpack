@@ -1,4 +1,6 @@
+import asyncio
 import base64
+import contextlib
 import json
 import logging
 import typing
@@ -435,3 +437,62 @@ def test_default_cookie_path(request_path: str, expected: str) -> None:
 )
 def test_cookie_path_matches(cookie_path: str, request_path: str, expected: bool) -> None:
     assert middleware.cookie_path_matches(cookie_path, request_path) is expected
+
+
+async def _read_until_closed(reader: asyncio.StreamReader) -> bytes:
+    data = b""
+    with contextlib.suppress(ConnectionResetError):
+        while chunk := await reader.read(65536):
+            data += chunk
+    return data
+
+
+async def _send_slow_body(writer: asyncio.StreamWriter, chunk: bytes, interval: float) -> None:
+    with contextlib.suppress(ConnectionError):
+        while True:
+            writer.write(chunk)
+            await writer.drain()
+            await asyncio.sleep(interval)
+
+
+@contextlib.asynccontextmanager
+async def _raw_post(app: quart.Quart, path: str, content_length: int, chunk: bytes, interval: float):
+    async with pytilpack.quart.run(app, host="localhost", port=0) as port:
+        reader, writer = await asyncio.open_connection("localhost", port)
+        writer.write(
+            f"POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: message/ohttp-chunked-req\r\n"
+            f"X-Transport-Version: {middleware.PROTOCOL_VERSION}\r\nContent-Length: {content_length}\r\n\r\n".encode()
+        )
+        sender = asyncio.create_task(_send_slow_body(writer, chunk, interval))
+        try:
+            yield reader
+        finally:
+            sender.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sender
+            writer.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/__transport", "/echo"])
+async def test_slow_body_times_out(path: str) -> None:
+    app, _, calls = _make_app(exclude_paths=["/_pytilpack_quart_dummy"])
+    app.config["BODY_TIMEOUT"] = 0.5
+    async with _raw_post(app, path, 1024 * 1024, b"x", 0.1) as reader:
+        async with asyncio.timeout(10):
+            response = await _read_until_closed(reader)
+    assert response.startswith(b"HTTP/1.1 408 ") if path == "/__transport" else response.startswith(b"HTTP/1.1 403 ")
+    assert b"connection: close" in response.lower()
+    assert not calls
+
+
+@pytest.mark.asyncio
+async def test_too_large_body_closes_connection() -> None:
+    app, _, calls = _make_app(exclude_paths=["/_pytilpack_quart_dummy"])
+    app.config["MAX_CONTENT_LENGTH"] = 1024
+    async with _raw_post(app, "/__transport", 1024 * 1024 * 1024, b"x" * 65536, 0.01) as reader:
+        async with asyncio.timeout(10):
+            response = await _read_until_closed(reader)
+    assert response.startswith(b"HTTP/1.1 413 ")
+    assert b"connection: close" in response.lower()
+    assert not calls
