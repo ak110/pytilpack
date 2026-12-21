@@ -235,7 +235,7 @@ const transportActions = {
   async abort() {
     const controller = new AbortController();
     const started = Date.now();
-    setTimeout(() => controller.abort(), 300);
+    setTimeout(() => controller.abort(), 1000);
     try {
       await self.pytilpackTransport.fetch(transportUrl("slow-page"), {signal: controller.signal});
       return {error: null};
@@ -1014,13 +1014,23 @@ async def test_push_after_replacing_existing_registration() -> None:
         await _dispatch_notificationclick(page)
 
 
+async def _wait_worker_activated(page) -> None:
+    await page.wait_for_function(
+        """navigator.serviceWorker.getRegistration().then(
+            (r) => Boolean(r && !r.installing && !r.waiting && r.active && r.active.state === "activated"))"""
+    )
+
+
 async def _transport_fetch_in_worker(page, action: str) -> typing.Any:
     return await page.evaluate(
-        """(action) => new Promise((resolve) => {
-            const channel = new MessageChannel();
-            channel.port1.onmessage = (m) => resolve(m.data);
-            navigator.serviceWorker.controller.postMessage({type: "test-transport-fetch", action}, [channel.port2]);
-        })""",
+        """async (action) => {
+            const registration = await navigator.serviceWorker.getRegistration();
+            return new Promise((resolve) => {
+                const channel = new MessageChannel();
+                channel.port1.onmessage = (m) => resolve(m.data);
+                registration.active.postMessage({type: "test-transport-fetch", action}, [channel.port2]);
+            });
+        }""",
         action,
     )
 
@@ -1060,11 +1070,18 @@ async def test_service_worker_script_request_resend_redirect_abort() -> None:
         assert len(site.recorder.transport_posts()) == posts_before + 2
         assert site.calls["api_count"] == 2
 
+        await _wait_worker_activated(page)
         result = await _transport_fetch_in_worker(page, "redirect")
         assert result == {"status": 200, "text": "<p id='result'>MARK-SWT-FORM</p>"}
         assert site.received["form"] == {"x": "MARK-SWT-FORM", "y": "y"}
 
+        await _wait_worker_activated(page)
         result = await _transport_fetch_in_worker(page, "abort")
-        assert result["error"] == "AbortError"
+        assert result["error"] == "AbortError", result
+        assert result["elapsed"] < 5000
+
+        site.transport.protocol_version = "3"
+        result = await _transport_fetch_in_worker(page, "abort")
+        assert result["error"] == "AbortError", result
         assert result["elapsed"] < 5000
         site.recorder.assert_hidden("MARK-SWT-FORM", "/form", "/result", "/api/count", "/slow-page")

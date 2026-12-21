@@ -5,6 +5,7 @@
   const SCOPE = __PYTILPACK_TRANSPORT_SCOPE__;
   const EXCLUDE = __PYTILPACK_TRANSPORT_EXCLUDE__;
   const RESEND_MESSAGE = "pytilpack-transport-resend";
+  const ABORT_MESSAGE = "pytilpack-transport-abort";
   const REFERRER_POLICY = "strict-origin";
   const KEM_P256 = 0x0010;
   const KDF_HKDF_SHA256 = 0x0001;
@@ -407,7 +408,7 @@
     } catch (error) {
       if (!(error instanceof Rejected)) throw error;
       if (error.reason === "key") return transport(request, await loadConfig(true), signal);
-      if (error.reason === "version" && allowResend) return resendWithUpdatedWorker(request);
+      if (error.reason === "version" && allowResend) return resendWithUpdatedWorker(request, signal);
       throw error;
     }
   }
@@ -472,12 +473,23 @@
     });
   }
 
-  async function resendWithUpdatedWorker(request) {
+  async function resendWithUpdatedWorker(request, signal) {
     await self.registration.update();
     const worker = await updatedWorker();
+    if (signal && signal.aborted) throw signal.reason;
     const channel = new MessageChannel();
-    const reply = new Promise((resolve) => {
+    const reply = new Promise((resolve, reject) => {
       channel.port1.onmessage = (event) => resolve(event.data);
+      if (signal) {
+        signal.addEventListener(
+          "abort",
+          () => {
+            channel.port1.postMessage({ type: ABORT_MESSAGE });
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      }
     });
     worker.postMessage({ type: RESEND_MESSAGE, request }, [channel.port2]);
     const data = await reply;
@@ -490,11 +502,15 @@
     const data = event.data;
     if (!data || data.type !== RESEND_MESSAGE || !event.ports[0]) return;
     const port = event.ports[0];
+    const abort = new AbortController();
+    port.onmessage = (message) => {
+      if (message.data && message.data.type === ABORT_MESSAGE) abort.abort();
+    };
     event.waitUntil(
       (async () => {
         try {
           data.request.order = ++requestCount;
-          const response = await exchange(data.request, false);
+          const response = await exchange(data.request, false, abort.signal);
           if (response.passthrough) {
             port.postMessage({ passthrough: response.passthrough });
             return;
