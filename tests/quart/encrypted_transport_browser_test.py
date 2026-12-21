@@ -384,7 +384,7 @@ def _make_site(prefix: str = "", service_worker_script: str | None = None, exclu
     )
     app.asgi_app = transport  # type: ignore[method-assign]
     if prefix:
-        app.asgi_app = pytilpack.quart.ProxyFix(app)  # type: ignore[method-assign]
+        app.asgi_app = pytilpack.quart.ProxyFix(app, static_prefix=prefix)  # type: ignore[method-assign]
     recorder = _Recorder(prefix)
     site = _Site(app, transport, recorder, raw_app, calls, received, sse_continue)
     recorder.target = app.asgi_app
