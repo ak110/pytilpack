@@ -12,6 +12,7 @@ __lazy_modules__ = [
     "sqlalchemy.sql.base",
     "threading",
     "typing",
+    "weakref",
 ]
 
 import asyncio
@@ -21,6 +22,7 @@ import dataclasses
 import logging
 import threading
 import typing
+import weakref
 
 import sqlalchemy
 import sqlalchemy.ext.asyncio
@@ -53,10 +55,67 @@ class _InitArgs:
     engine_kwargs: dict
 
 
+type _EngineAndSessionmaker = tuple[
+    sqlalchemy.ext.asyncio.AsyncEngine,
+    sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
+]
+
+
+class _LoopEngines:
+    # pyfltr: allow-comment 接続はループをまたいで使えないため、engineをイベントループごとに持つ。
+    # pyfltr: allow-comment ループの外で作ったengineはスレッドごとに預かり、そのスレッドで最初に使ったループへ引き渡す。
+    def __init__(self, create: typing.Callable[[], _EngineAndSessionmaker]) -> None:
+        self._create = create
+        self._lock = threading.Lock()
+        self._by_loop: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _EngineAndSessionmaker] = (
+            weakref.WeakKeyDictionary()
+        )
+        self._unbound = threading.local()
+
+    def get(self) -> _EngineAndSessionmaker:
+        loop = _running_loop()
+        if loop is None:
+            pair: _EngineAndSessionmaker | None = getattr(self._unbound, "pair", None)
+            if pair is None:
+                pair = self._create()
+                self._unbound.pair = pair
+            return pair
+        with self._lock:
+            pair = self._by_loop.get(loop)
+            if pair is None:
+                pair = getattr(self._unbound, "pair", None)
+                self._unbound.pair = None
+                if pair is None:
+                    pair = self._create()
+                self._by_loop[loop] = pair
+            return pair
+
+    def pop(self) -> list[sqlalchemy.ext.asyncio.AsyncEngine]:
+        engines: list[sqlalchemy.ext.asyncio.AsyncEngine] = []
+        loop = _running_loop()
+        if loop is not None:
+            with self._lock:
+                pair = self._by_loop.pop(loop, None)
+            if pair is not None:
+                engines.append(pair[0])
+        unbound: _EngineAndSessionmaker | None = getattr(self._unbound, "pair", None)
+        if unbound is not None:
+            self._unbound.pair = None
+            engines.append(unbound[0])
+        return engines
+
+
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
 class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _ToDictMixin):
     _init_args: _InitArgs | None = None
 
-    _thread_local: threading.local | None = None
+    _engines: _LoopEngines | None = None
 
     session_var: contextvars.ContextVar[sqlalchemy.ext.asyncio.AsyncSession] = contextvars.ContextVar("session_var")
 
@@ -94,7 +153,7 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
             expire_on_commit=expire_on_commit,
             engine_kwargs=engine_kwargs,
         )
-        cls._thread_local = threading.local()
+        cls._engines = _LoopEngines(cls._create_engine_and_sessionmaker)
 
         if eagerly_init:
             cls._get_engine_and_sessionmaker()
@@ -104,34 +163,28 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
         if cls._init_args is None:
             logger.warning(f"未初期化時のterm()呼び出し。{cls.__qualname__}.init()前のため何もせずに戻った（対応不要）")
             return
-        if cls._thread_local is None:
+        if cls._engines is None:
             return
-        if hasattr(cls._thread_local, "engine") and cls._thread_local.engine is not None:
-            await cls._thread_local.engine.dispose()
-            cls._thread_local.engine = None
-            cls._thread_local.sessionmaker = None
+        for engine in cls._engines.pop():
+            await engine.dispose()
 
     @classmethod
-    def _get_engine_and_sessionmaker(
-        cls,
-    ) -> tuple[
-        sqlalchemy.ext.asyncio.AsyncEngine,
-        sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
-    ]:
+    def _create_engine_and_sessionmaker(cls) -> _EngineAndSessionmaker:
         if cls._init_args is None:
             raise RuntimeError(f"init()が呼ばれていません。先に{cls.__qualname__}.init()でDB接続を初期化する")
-        if cls._thread_local is None:
+        engine = sqlalchemy.ext.asyncio.create_async_engine(cls._init_args.url, **cls._init_args.engine_kwargs)
+        sessionmaker = sqlalchemy.ext.asyncio.async_sessionmaker(
+            engine,
+            autoflush=cls._init_args.autoflush,
+            expire_on_commit=cls._init_args.expire_on_commit,
+        )
+        return engine, sessionmaker
+
+    @classmethod
+    def _get_engine_and_sessionmaker(cls) -> _EngineAndSessionmaker:
+        if cls._init_args is None or cls._engines is None:
             raise RuntimeError(f"init()が呼ばれていません。先に{cls.__qualname__}.init()でDB接続を初期化する")
-        if not hasattr(cls._thread_local, "engine") or cls._thread_local.engine is None:
-            cls._thread_local.engine = sqlalchemy.ext.asyncio.create_async_engine(
-                cls._init_args.url, **cls._init_args.engine_kwargs
-            )
-            cls._thread_local.sessionmaker = sqlalchemy.ext.asyncio.async_sessionmaker(
-                cls._thread_local.engine,
-                autoflush=cls._init_args.autoflush,
-                expire_on_commit=cls._init_args.expire_on_commit,
-            )
-        return cls._thread_local.engine, cls._thread_local.sessionmaker
+        return cls._engines.get()
 
     @classmethod
     def engine(cls) -> sqlalchemy.ext.asyncio.AsyncEngine:
@@ -193,8 +246,10 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
                 f" thread={threading.get_ident():x},"
                 f" task={pytilpack.asyncio.get_task_id_hex()}",
             )
-        await asafe_close(session)
-        cls.session_var.reset(token)
+        try:
+            await asafe_close(session)
+        finally:
+            cls.session_var.reset(token)
         # arid: enable
 
     # arid: disable
@@ -271,8 +326,11 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
     def run_with_session[**P, R](cls, func: typing.Callable[P, typing.Awaitable[R]], *args: P.args, **kwargs: P.kwargs) -> R:
 
         async def wrapper() -> R:
-            async with cls.session_scope():
-                return await func(*args, **kwargs)
+            try:
+                async with cls.session_scope():
+                    return await func(*args, **kwargs)
+            finally:
+                await cls.term()
 
         return pytilpack.asyncio.run(wrapper())
 

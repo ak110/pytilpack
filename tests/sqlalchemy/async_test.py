@@ -9,9 +9,11 @@ import unittest.mock
 import pytest
 import pytest_asyncio
 import sqlalchemy
+import sqlalchemy.event
 import sqlalchemy.exc
 import sqlalchemy.ext.asyncio
 import sqlalchemy.orm
+import sqlalchemy.pool
 
 import pytilpack.sqlalchemy
 
@@ -424,3 +426,106 @@ async def test_same_thread_reuses_engine(tmp_path) -> None:
         await IsolatedBase.term()
 
     # arid: enable
+
+
+class _PoolConnections:
+    def __init__(self) -> None:
+        self.opened = 0
+        self.closed = 0
+
+    def on_connect(self, *_: typing.Any) -> None:
+        self.opened += 1
+
+    def on_close(self, *_: typing.Any) -> None:
+        self.closed += 1
+
+
+@pytest.fixture(name="pool_connections")
+def _pool_connections() -> typing.Iterator[_PoolConnections]:
+    counter = _PoolConnections()
+    sqlalchemy.event.listen(sqlalchemy.pool.Pool, "connect", counter.on_connect)
+    sqlalchemy.event.listen(sqlalchemy.pool.Pool, "close", counter.on_close)
+    try:
+        yield counter
+    finally:
+        sqlalchemy.event.remove(sqlalchemy.pool.Pool, "connect", counter.on_connect)
+        sqlalchemy.event.remove(sqlalchemy.pool.Pool, "close", counter.on_close)
+
+
+async def _count_items(item_cls: typing.Any) -> int:
+    return len(await item_cls.scalars(item_cls.select()))
+
+
+@pytest.mark.asyncio
+async def test_run_with_session_in_running_loop_does_not_leave_connections(
+    tmp_path, pool_connections: _PoolConnections
+) -> None:
+    IsolatedBase, Item = _make_isolated_base()
+    IsolatedBase.init(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    try:
+        async with IsolatedBase.connect() as conn:
+            await conn.run_sync(IsolatedBase.metadata.create_all)
+        before = pool_connections.opened - pool_connections.closed
+        for _ in range(3):
+            assert IsolatedBase.run_with_session(_count_items, Item) == 0
+        assert pool_connections.opened - pool_connections.closed == before
+    finally:
+        await IsolatedBase.term()
+
+
+def test_engine_is_not_shared_between_asyncio_runs(tmp_path, pool_connections: _PoolConnections) -> None:
+    IsolatedBase, Item = _make_isolated_base()
+    IsolatedBase.init(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+
+    async def create_table() -> None:
+        async with IsolatedBase.connect() as conn:
+            await conn.run_sync(IsolatedBase.metadata.create_all)
+        await IsolatedBase.term()
+
+    asyncio.run(create_table())
+    engines = []
+
+    async def use() -> int:
+        engines.append(IsolatedBase.engine())
+        return await _count_items(Item)
+
+    for _ in range(3):
+        assert IsolatedBase.run_with_session(use) == 0
+    assert len({id(engine) for engine in engines}) == 3
+    assert pool_connections.opened == pool_connections.closed
+
+
+def test_eagerly_initialized_engine_is_used_by_first_loop(tmp_path) -> None:
+    IsolatedBase, _ = _make_isolated_base()
+    IsolatedBase.init(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    eager = IsolatedBase.engine()
+
+    async def current() -> typing.Any:
+        try:
+            return IsolatedBase.engine()
+        finally:
+            await IsolatedBase.term()
+
+    assert asyncio.run(current()) is eager
+    assert asyncio.run(current()) is not eager
+
+
+@pytest.mark.asyncio
+async def test_close_session_resets_session_var_when_cancelled(tmp_path) -> None:
+    IsolatedBase, _ = _make_isolated_base()
+    IsolatedBase.init(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    try:
+        before = IsolatedBase.session_var.get(None)
+        token = await IsolatedBase.start_session()
+
+        async def cancelled_close(*_: typing.Any, **__: typing.Any) -> None:
+            raise asyncio.CancelledError
+
+        with (
+            unittest.mock.patch("pytilpack.sqlalchemy.async_.asafe_close", cancelled_close),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await IsolatedBase.close_session(token)
+        assert IsolatedBase.session_var.get(None) is before
+    finally:
+        await IsolatedBase.term()

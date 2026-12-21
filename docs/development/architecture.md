@@ -106,8 +106,14 @@ umaskによらず厳密な権限が必要なファイルは、`os.open(..., mode
 ### SQLAlchemyのfixture（厳守規定）
 
 `SyncMixin`と`AsyncMixin`は各サブクラスのクラス変数で初期化状態を保持し、二重の`init()`を拒否する。
-`AsyncMixin.term()`はスレッド単位のengineを`dispose()`し、engineとsessionmakerの参照を`None`へ戻すが、クラスの初期化状態を戻さない。
+`AsyncMixin.term()`は呼んだイベントループのengineを`dispose()`して参照を外すが、クラスの初期化状態を戻さない。
 このため`init()`→`term()`→`init()`は成立しない。
+
+`AsyncMixin`は接続をループをまたいで使わないよう、engineとsessionmakerをイベントループごとに持つ。
+ループの外（`eagerly_init`による`init()`の中など）で作ったengineはスレッドごとに預かり、そのスレッドで最初に使ったループへ引き渡す。
+`run_with_session`は自分で作ったループを閉じる前に、そのループのengineを`dispose()`する。
+ループごとに別のengineになるため、`sqlite+aiosqlite:///:memory:`はループごとに別のDBになる。
+テストのfixtureとテスト本体は同じループで動かす（pytest-asyncioの`asyncio_default_fixture_loop_scope`と`asyncio_default_test_loop_scope`をそろえる）。
 
 同じサブクラスを複数回のfixture setupで使う場合は、`scope="session"`でワーカーごとに1回だけ初期化する。
 moduleスコープではpytest-xdistの分配によってsetupが繰り返され、2回目の`init()`が失敗する。
