@@ -2,6 +2,8 @@ import datetime as dt
 import hashlib
 import json
 import pathlib
+import stat
+import sys
 import types
 
 import azure.core.credentials
@@ -81,3 +83,15 @@ def test_file_token_cache(tmp_path: pathlib.Path) -> None:
     new_cache = pytilpack.msal.FileTokenCache(cache_path)
     assert not new_cache.get().has_state_changed
     assert json.loads(new_cache.get().serialize()) == test_data
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windowsはファイルのモードで読み取りを制限しない")
+def test_file_token_cache_permission(tmp_path: pathlib.Path) -> None:
+    cache_path = tmp_path / "token_cache.json"
+    cache_path.write_text("{}", encoding="utf-8")
+    cache_path.chmod(0o644)
+    cache = pytilpack.msal.FileTokenCache(cache_path)
+    cache.get().add({"AppMetadata": {"appmetadata--": {"client_id": None, "environment": None}}})
+    cache.save()
+    assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["token_cache.json"]

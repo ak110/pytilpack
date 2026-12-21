@@ -8,13 +8,17 @@ __lazy_modules__ = [
     "cryptography.x509",
     "datetime",
     "msal",
+    "os",
     "pathlib",
+    "secrets",
     "threading",
 ]
 
 import binascii
 import datetime as dt
+import os
 import pathlib
+import secrets
 import threading
 
 import azure.core
@@ -69,4 +73,13 @@ class FileTokenCache:
     def save(self) -> None:
         with _file_token_cache_lock:
             if self.cache.has_state_changed:
-                self.cache_path.write_text(self.cache.serialize(), "utf-8", errors="replace")
+                data = self.cache.serialize().encode("utf-8", errors="replace")
+                temp_path = self.cache_path.with_name(f".{self.cache_path.name}.{secrets.token_hex(8)}.tmp")
+                fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+                try:
+                    with os.fdopen(fd, "wb") as file:
+                        file.write(data)
+                    os.replace(temp_path, self.cache_path)
+                except BaseException:
+                    temp_path.unlink(missing_ok=True)
+                    raise
