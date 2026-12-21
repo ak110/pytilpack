@@ -1,7 +1,6 @@
-__lazy_modules__ = ["asyncio", "contextlib", "dataclasses", "functools", "logging", "re", "typing"]
+__lazy_modules__ = ["asyncio", "dataclasses", "functools", "logging", "re", "typing"]
 
 import asyncio
-import contextlib
 import dataclasses
 import functools
 import logging
@@ -94,8 +93,14 @@ def generator(interval: float = 15) -> typing.Callable:
                 finally:
                     if next_task is not None:
                         next_task.cancel()
-                        with contextlib.suppress(StopAsyncIteration):
+                        try:
                             await asyncio.shield(next_task)
+                        except StopAsyncIteration:
+                            pass
+                        except asyncio.CancelledError:
+                            current = asyncio.current_task()
+                            if current is not None and current.cancelling():
+                                raise
             finally:
                 await asyncio.shield(generator_.aclose())
 

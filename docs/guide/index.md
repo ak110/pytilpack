@@ -174,7 +174,25 @@ APIの詳細は[ソースコード](https://github.com/ak110/pytilpack/tree/mast
 - `pytilpack.htmlrag`: HtmlRAG関連
 - `pytilpack.http`: HTTP関連
 - `pytilpack.httpx`
-- `pytilpack.sse`: Server-Sent Events関連
+- `pytilpack.sse`: Server-Sent Events関連。`generator`で包んだ非同期ジェネレーターは、送る内容が`interval`秒（既定15秒）途切れるとコメント行（`: ping`）を送る。
+  Quartは応答を既定の60秒（設定`RESPONSE_TIMEOUT`）で打ち切るため、
+  [QuartのSSEのガイド](https://quart.palletsprojects.com/en/latest/how_to_guides/server_sent_events/)のとおり応答ごとに`timeout`を`None`にする。
+  `ping`を送っていても、この打ち切りは避けられない
+
+  ```python
+  @pytilpack.sse.generator()
+  async def events():
+      yield pytilpack.sse.SSE(data="hello")
+
+  @app.get("/events")
+  async def sse_endpoint():
+      response = await quart.make_response(
+          events(), {"Content-Type": "text/event-stream", "Cache-Control": "no-cache"}
+      )
+      response.timeout = None
+      return response
+  ```
+
 - `pytilpack.web`: Web関連
 
 ### 国際化・テキスト処理

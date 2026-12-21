@@ -126,6 +126,29 @@ async def test_generator_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
         assert cancelled
     finally:
         release.set()
-        with contextlib.suppress(asyncio.CancelledError):
-            await original_wait_for(close_task, timeout=5)
+    await original_wait_for(close_task, timeout=5)
+    assert cleanup_called
+
+
+@pytest.mark.asyncio
+async def test_generator_cancel_caller() -> None:
+    started = asyncio.Event()
+    cleanup_called = False
+
+    @pytilpack.sse.generator(interval=60)
+    async def generate() -> typing.AsyncGenerator[str, None]:
+        nonlocal cleanup_called
+        try:
+            started.set()
+            await asyncio.Event().wait()
+            yield "data: never\n\n"
+        finally:
+            cleanup_called = True
+
+    gen = generate()
+    next_message = asyncio.create_task(anext(gen))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    next_message.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await next_message
     assert cleanup_called
