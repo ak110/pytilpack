@@ -84,50 +84,78 @@ async def test_static_prefix_invalid_raises_value_error():
         pytilpack.quart.proxy_fix.ProxyFix(app, static_prefix="/bad\x0dprefix")
 
 
+def _make_session_app(proxy_fix_kwargs: dict | None = None) -> quart.Quart:
+    app = quart.Quart(__name__)
+    app.secret_key = "test-secret-key"
+    app.config["QUART_AUTH_COOKIE_SECURE"] = False
+    quart_auth.QuartAuth(app)
+
+    @app.route("/login")
+    async def login():
+        quart.session["user"] = "alice"
+        quart_auth.login_user(quart_auth.AuthUser("alice"))
+        return "OK"
+
+    @app.route("/x")
+    async def x():
+        return quart.url_for("x")
+
+    @app.route("/le")
+    async def le():
+        return "le"
+
+    app.asgi_app = pytilpack.quart.proxy_fix.ProxyFix(app, **(proxy_fix_kwargs or {}))  # type: ignore[method-assign]
+    return app
+
+
+def _cookie_paths(response: typing.Any) -> list[str]:
+    return [
+        part.split("=", 1)[1]
+        for set_cookie in response.headers.getlist("Set-Cookie")
+        for part in set_cookie.split("; ")
+        if part.startswith("Path=")
+    ]
+
+
 @pytest.mark.asyncio
-async def test_first_request_pins_prefix():
-    app, middleware = _make_app({"x_prefix": 1})
+async def test_forged_prefix_does_not_change_cookie_path_of_others():
+    app = _make_session_app()
 
-    received_scopes: list[dict] = []
+    forged = await app.test_client().get("/evil/login", headers={"X-Forwarded-Prefix": "/evil"})
+    assert forged.status_code == 200
 
-    async def fake_asgi(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        received_scopes.append(scope)
-
-    middleware.asgi_app = fake_asgi
-
-    scope = _make_scope([(b"x-forwarded-prefix", b"/app")])
-    await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
-
-    assert app.config["APPLICATION_ROOT"] == "/app"
-    assert app.config["SESSION_COOKIE_PATH"] == "/app"
-    assert app.config["QUART_AUTH_COOKIE_PATH"] == "/app"
-    assert received_scopes[0]["root_path"] == "/app"
+    others = await app.test_client().get("/login")
+    assert _cookie_paths(others) == ["/", "/"]
+    assert app.config["APPLICATION_ROOT"] == "/"
 
 
 @pytest.mark.asyncio
-async def test_pin_does_not_change_on_different_prefix(caplog):
-    app, middleware = _make_app({"x_prefix": 1})
+async def test_static_prefix_sets_cookie_path():
+    app = _make_session_app({"static_prefix": "/app"})
 
-    received_scopes: list[dict] = []
+    response = await app.test_client().get("/login", headers={"X-Forwarded-Prefix": "/evil"})
 
-    async def fake_asgi(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        received_scopes.append(scope)
+    assert _cookie_paths(response) == ["/app", "/app"]
 
-    middleware.asgi_app = fake_asgi
 
-    scope1 = _make_scope([(b"x-forwarded-prefix", b"/app")])
-    await middleware(scope1, _noop_receive, _noop_send)  # type: ignore[arg-type]
-    assert app.config["APPLICATION_ROOT"] == "/app"
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/x", "/app/x"])
+async def test_prefix_routes_stripped_and_unstripped(path: str):
+    app = _make_session_app()
 
-    with caplog.at_level(logging.WARNING, logger="pytilpack.quart.proxy_fix"):
-        scope2 = _make_scope([(b"x-forwarded-prefix", b"/other")])
-        await middleware(scope2, _noop_receive, _noop_send)  # type: ignore[arg-type]
+    response = await app.test_client().get(path, headers={"X-Forwarded-Prefix": "/app"})
 
-    assert app.config["APPLICATION_ROOT"] == "/app"
-    assert received_scopes[1]["root_path"] == "/other"
-    assert any("pin済みの値と異なります" in r.message for r in caplog.records)
+    assert response.status_code == 200
+    assert await response.get_data(as_text=True) == "/app/x"
+
+
+@pytest.mark.asyncio
+async def test_prefix_requires_path_boundary():
+    app = _make_session_app()
+
+    response = await app.test_client().get("/apple", headers={"X-Forwarded-Prefix": "/app"})
+
+    assert response.status_code == 404
 
 
 @pytest.mark.asyncio

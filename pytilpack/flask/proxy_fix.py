@@ -39,8 +39,8 @@ class ProxyFix(werkzeug.middleware.proxy_fix.ProxyFix):
         self._x_host = x_host
         self.trusted_hosts = list(trusted_hosts) if trusted_hosts is not None else None
 
-        self._pin = pytilpack.web.PrefixPinner(apply=self._apply_prefix_to_config, warn=logger.warning)
-        self._pin.initialize(static_prefix)
+        if static_prefix is not None:
+            self._apply_prefix_to_config(pytilpack.web.validate_static_prefix(static_prefix))
 
     def _apply_prefix_to_config(self, prefix: str) -> None:
         self.flaskapp.config["APPLICATION_ROOT"] = prefix
@@ -72,8 +72,7 @@ class ProxyFix(werkzeug.middleware.proxy_fix.ProxyFix):
                 else:
                     environ["SCRIPT_NAME"] = prefix
                     path_info = environ.get("PATH_INFO", "")
-                    if path_info.startswith(prefix):
+                    if pytilpack.web.path_has_prefix(path_info, prefix):
                         environ["PATH_INFO"] = path_info[len(prefix) :]
-                    self._pin.pin(prefix)
 
         return super().__call__(environ, start_response)

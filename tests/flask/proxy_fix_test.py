@@ -62,50 +62,69 @@ def test_static_prefix_invalid_raises_value_error():
         pytilpack.flask.proxy_fix.ProxyFix(app, static_prefix="/bad\x0dprefix")
 
 
-def test_first_request_pins_prefix():
-    app, middleware = _make_app({"x_prefix": 1})
+def _make_session_app(proxy_fix_kwargs: dict | None = None) -> flask.Flask:
+    app = flask.Flask(__name__)
+    app.secret_key = "test-secret-key"
 
-    captured_environ: list[dict] = []
+    @app.route("/login")
+    def login():
+        flask.session["user"] = "alice"
+        return "OK"
 
-    def capture_app(environ, start_response):
-        del start_response
-        captured_environ.append(dict(environ))
-        return [b"OK"]
+    @app.route("/x")
+    def x():
+        return flask.url_for("x")
 
-    middleware.app = capture_app
+    @app.route("/le")
+    def le():
+        return "le"
 
-    environ = _make_environ(prefix="/app")
-    list(middleware(environ, _noop_start_response))
-
-    assert app.config["APPLICATION_ROOT"] == "/app"
-    assert app.config["SESSION_COOKIE_PATH"] == "/app"
-    assert app.config["REMEMBER_COOKIE_PATH"] == "/app"
-    assert captured_environ[0]["SCRIPT_NAME"] == "/app"
+    app.wsgi_app = pytilpack.flask.proxy_fix.ProxyFix(app, **(proxy_fix_kwargs or {}))  # type: ignore[method-assign]
+    return app
 
 
-def test_pin_does_not_change_on_different_prefix(caplog):
-    app, middleware = _make_app({"x_prefix": 1})
+def _cookie_path(response: werkzeug.test.TestResponse) -> str:
+    set_cookie = response.headers["Set-Cookie"]
+    return next(part.split("=", 1)[1] for part in set_cookie.split("; ") if part.startswith("Path="))
 
-    captured_environs: list[dict] = []
 
-    def capture_app(environ, start_response):
-        del start_response
-        captured_environs.append(dict(environ))
-        return [b"OK"]
+def test_forged_prefix_does_not_change_cookie_path_of_others():
+    app = _make_session_app()
+    client = app.test_client()
 
-    middleware.app = capture_app
+    forged = client.get("/evil/login", headers={"X-Forwarded-Prefix": "/evil"})
+    assert forged.status_code == 200
 
-    environ1 = _make_environ(prefix="/app")
-    list(middleware(environ1, _noop_start_response))
-    assert app.config["APPLICATION_ROOT"] == "/app"
+    others = app.test_client().get("/login")
+    assert _cookie_path(others) == "/"
+    assert app.config["APPLICATION_ROOT"] == "/"
+    assert app.config["SESSION_COOKIE_PATH"] is None
 
-    with caplog.at_level(logging.WARNING, logger="pytilpack.flask.proxy_fix"):
-        environ2 = _make_environ(prefix="/other")
-        list(middleware(environ2, _noop_start_response))
 
-    assert app.config["APPLICATION_ROOT"] == "/app"
-    assert captured_environs[1]["SCRIPT_NAME"] == "/other"
-    assert any("pin済みの値と異なります" in r.message for r in caplog.records)
+def test_static_prefix_sets_cookie_path():
+    app = _make_session_app({"static_prefix": "/app"})
+
+    response = app.test_client().get("/login", headers={"X-Forwarded-Prefix": "/evil"})
+
+    assert _cookie_path(response) == "/app"
+
+
+@pytest.mark.parametrize("path", ["/x", "/app/x"])
+def test_prefix_routes_stripped_and_unstripped(path: str):
+    app = _make_session_app()
+
+    response = app.test_client().get(path, headers={"X-Forwarded-Prefix": "/app"})
+
+    assert response.status_code == 200
+    assert response.text == "/app/x"
+
+
+def test_prefix_requires_path_boundary():
+    app = _make_session_app()
+
+    response = app.test_client().get("/apple", headers={"X-Forwarded-Prefix": "/app"})
+
+    assert response.status_code == 404
 
 
 def test_invalid_prefix_is_rejected(caplog):

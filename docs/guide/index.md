@@ -136,6 +136,24 @@ import pytilpack.xxx
 時差のない`now`を渡した場合は時差を補わない。
 ヘルスチェックの結果に例外の詳細を含めたくない場合は`output_details=False`を指定する。
 
+### プロキシの後ろでURLの前置きを使う
+
+`pytilpack.flask.ProxyFix`と`pytilpack.quart.ProxyFix`はプロキシが送る`X-Forwarded-*`ヘッダーを要求へ反映する。
+これらのヘッダーはクライアントも偽って送れるため、ヘッダーを付け直す信頼できるプロキシの後ろでだけ使い、信頼するプロキシの段数を`x_for`・`x_prefix`などで指定する。
+
+`X-Forwarded-Prefix`の前置きはその要求の`SCRIPT_NAME`（Quartは`root_path`）にだけ反映し、`url_for`が前置き付きのURLを返す。
+アプリの設定は変えないため、Cookieの`Path`は既定のまま（通常は`/`）になる。
+Cookieの`Path`を前置きに合わせるには、`static_prefix="/app"`のように前置きを指定する。
+起動時に`APPLICATION_ROOT`と`SESSION_COOKIE_PATH`（Flaskは`REMEMBER_COOKIE_PATH`、Quartは`QUART_AUTH_COOKIE_PATH`も）へ設定する。
+
+前置きは次の2つのプロキシの構成で受ける。
+
+- 前置きを取り除いて転送する（`/app/x`を`/x`として転送する。WerkzeugのProxyFixと同じ前提）。
+- 前置きを付けたまま転送する（`/app/x`を`/app/x`として転送する）。
+
+要求のパスが前置きと等しいか、前置きの後に`/`が続く時だけ、前置きを付けたまま転送されたものとみなす。
+前置きが`/app`なら`/apple`は前置き付きとみなさない。
+
 ## モジュール一覧
 
 APIの詳細は[ソースコード](https://github.com/ak110/pytilpack/tree/master/pytilpack)を読む。

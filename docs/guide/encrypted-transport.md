@@ -148,7 +148,7 @@ Dedicated Workerは確かめておらず、SharedWorkerと同じ扱いになる�
 Service WorkerはHttpOnlyのCookieを読み書きできないため、Cookieと`Set-Cookie`は暗号化せず、外側の通常のヘッダーのまま扱う。
 ブラウザは外側の要求の送信先（受付パス）でCookieを選ぶため、受付パスへ届くCookieだけが使える。
 
-- 使えるもの: `Path=/`か前置きのパスのCookie（Quartの`session`、`quart_auth`の既定。`ProxyFix`が`SESSION_COOKIE_PATH`と`QUART_AUTH_COOKIE_PATH`へ前置きを設定する場合も含む）。
+- 使えるもの: `Path=/`か前置きのパスのCookie（Quartの`session`、`quart_auth`の既定。`ProxyFix`に`static_prefix`を指定して`SESSION_COOKIE_PATH`と`QUART_AUTH_COOKIE_PATH`へ前置きを設定する場合も含む）。
 - `Path`を省いたCookie: 送られる範囲が元より広がらないよう、ミドルウェアは元の要求のパスから求めた既定のパス（RFC 6265 §5.1.4）を`Path`として明示して付ける。
   `/login`や`/app/login`への応答なら既定のパスは前置き（または`/`）になり、受付パスへ届く。
   `/account/login`への応答なら`Path=/account`になり、範囲は元のままだが受付パスへ届かない。

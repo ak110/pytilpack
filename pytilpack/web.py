@@ -6,7 +6,6 @@ __lazy_modules__ = [
     "pathlib",
     "pytilpack.http",
     "re",
-    "threading",
     "typing",
     "urllib.parse",
     "werkzeug.http",
@@ -15,7 +14,6 @@ __lazy_modules__ = [
 import logging
 import pathlib
 import re
-import threading
 import typing
 import urllib.parse
 
@@ -56,40 +54,18 @@ def validate_forwarded_prefix(value: str) -> str | None:
     return normalized
 
 
-class PrefixPinner:
-    def __init__(self, apply: typing.Callable[[str], None], warn: typing.Callable[[str], None]) -> None:
-        self._apply = apply
-        self._warn = warn
-        self._lock = threading.Lock()
-        self._pinned_prefix: str | None = None
-        self._prefix_pinned = False
+def validate_static_prefix(static_prefix: str) -> str:
+    validated = validate_forwarded_prefix(static_prefix)
+    if validated is None:
+        raise ValueError(
+            f"static_prefixが不正: {static_prefix!r}。"
+            "/で始まり（//は不可）、制御文字やquery・fragmentを含まないパス（例: /app）を指定する"
+        )
+    return validated
 
-    def initialize(self, static_prefix: str | None) -> None:
-        if static_prefix is None:
-            return
-        validated = validate_forwarded_prefix(static_prefix)
-        if validated is None:
-            raise ValueError(
-                f"static_prefixが不正: {static_prefix!r}。"
-                "/で始まり（//は不可）、制御文字やquery・fragmentを含まないパス（例: /app）を指定する"
-            )
-        self._apply(validated)
-        self._pinned_prefix = validated
-        self._prefix_pinned = True
 
-    def pin(self, prefix: str) -> None:
-        if not self._prefix_pinned:
-            with self._lock:
-                if not self._prefix_pinned:
-                    self._apply(prefix)
-                    self._pinned_prefix = prefix
-                    self._prefix_pinned = True
-                    return
-        if self._pinned_prefix != prefix:
-            self._warn(
-                "X-Forwarded-Prefixがpin済みの値と異なります。"
-                "pin済みの値を維持して処理を続ける。プロキシが送るX-Forwarded-Prefixの設定を見直す"
-            )
+def path_has_prefix(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(prefix + "/")
 
 
 def validate_forwarded_host(value: str) -> str | None:

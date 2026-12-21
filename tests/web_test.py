@@ -1,4 +1,3 @@
-import dataclasses
 import io
 
 import pytest
@@ -332,70 +331,20 @@ def test_check_html_complex_error(caplog: pytest.LogCaptureFixture) -> None:
     assert len([r for r in caplog.records if "HTMLエラー:" in r.message]) > 1
 
 
-@dataclasses.dataclass
-class _PrefixPinnerFixture:
-    applied: list[str]
-    warned: list[str]
-    pinner: pytilpack.web.PrefixPinner
+@pytest.mark.parametrize(("value", "expected"), [("/app", "/app"), ("/app/", "/app")])
+def test_validate_static_prefix(value: str, expected: str) -> None:
+    assert pytilpack.web.validate_static_prefix(value) == expected
 
 
-@pytest.fixture(name="prefix_pinner_fixture")
-def _prefix_pinner_fixture() -> _PrefixPinnerFixture:
-    applied: list[str] = []
-    warned: list[str] = []
-    pinner = pytilpack.web.PrefixPinner(apply=applied.append, warn=warned.append)
-    return _PrefixPinnerFixture(applied=applied, warned=warned, pinner=pinner)
-
-
-def test_prefix_pinner_initialize_applies_static_prefix(prefix_pinner_fixture: _PrefixPinnerFixture) -> None:
-    applied, warned, pinner = prefix_pinner_fixture.applied, prefix_pinner_fixture.warned, prefix_pinner_fixture.pinner
-    pinner.initialize("/static")
-    assert applied == ["/static"]
-    assert not warned
-    pinner.pin("/other")
-    assert applied == ["/static"]
-    assert len(warned) == 1
-    assert "X-Forwarded-Prefix" in warned[0]
-    assert "/static" not in warned[0]
-    assert "/other" not in warned[0]
-
-
-def test_prefix_pinner_initialize_invalid_static_prefix_raises(prefix_pinner_fixture: _PrefixPinnerFixture) -> None:
-    applied, warned, pinner = prefix_pinner_fixture.applied, prefix_pinner_fixture.warned, prefix_pinner_fixture.pinner
+@pytest.mark.parametrize("value", ["invalid", "//evil.com", "/", "/bad\x0dprefix"])
+def test_validate_static_prefix_invalid_raises(value: str) -> None:
     with pytest.raises(ValueError, match="static_prefixが不正"):
-        pinner.initialize("invalid")
-    assert not applied
-    assert not warned
+        pytilpack.web.validate_static_prefix(value)
 
 
-def test_prefix_pinner_initialize_none_is_noop(prefix_pinner_fixture: _PrefixPinnerFixture) -> None:
-    applied, warned, pinner = prefix_pinner_fixture.applied, prefix_pinner_fixture.warned, prefix_pinner_fixture.pinner
-    pinner.initialize(None)
-    assert not applied
-    assert not warned
-
-
-def test_prefix_pinner_pin_first_call_fixes_value(prefix_pinner_fixture: _PrefixPinnerFixture) -> None:
-    applied, warned, pinner = prefix_pinner_fixture.applied, prefix_pinner_fixture.warned, prefix_pinner_fixture.pinner
-    pinner.pin("/app")
-    assert applied == ["/app"]
-    assert not warned
-
-
-def test_prefix_pinner_pin_second_call_same_value_no_warn(prefix_pinner_fixture: _PrefixPinnerFixture) -> None:
-    applied, warned, pinner = prefix_pinner_fixture.applied, prefix_pinner_fixture.warned, prefix_pinner_fixture.pinner
-    pinner.pin("/app")
-    pinner.pin("/app")
-    assert applied == ["/app"]
-    assert not warned
-
-
-def test_prefix_pinner_pin_second_call_different_value_warns(prefix_pinner_fixture: _PrefixPinnerFixture) -> None:
-    applied, warned, pinner = prefix_pinner_fixture.applied, prefix_pinner_fixture.warned, prefix_pinner_fixture.pinner
-    pinner.pin("/app")
-    pinner.pin("/other")
-    assert applied == ["/app"]
-    assert len(warned) == 1
-    assert "X-Forwarded-Prefix" in warned[0]
-    assert "/app" not in warned[0]
-    assert "/other" not in warned[0]
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [("/app", True), ("/app/", True), ("/app/x", True), ("/apple", False), ("/", False), ("", False), ("/ap", False)],
+)
+def test_path_has_prefix(path: str, expected: bool) -> None:
+    assert pytilpack.web.path_has_prefix(path, "/app") is expected
