@@ -209,6 +209,27 @@ self.addEventListener("message", (event) => {
 });
 """
 
+_TRANSPORT_FETCH_SCRIPT = """
+self.addEventListener("message", (event) => {
+  if (!event.data || event.data.type !== "test-transport-fetch" || !event.ports[0]) return;
+  const port = event.ports[0];
+  event.waitUntil((async () => {
+    try {
+      const response = await self.pytilpackTransport.fetch(new URL("api/json", self.registration.scope), {
+        method: "POST",
+        headers: {"content-type": "application/json", "x-marker": ["MARK", "SWT", "HEADER"].join("-")},
+        body: JSON.stringify({value: ["MARK", "SWT", "BODY"].join("-")}),
+      });
+      const json = await response.json();
+      const health = await (await self.pytilpackTransport.fetch(new URL("health", self.registration.scope))).text();
+      port.postMessage({json, health});
+    } catch (error) {
+      port.postMessage({error: String(error)});
+    }
+  })());
+});
+"""
+
 _LEGACY_PUSH_WORKER = """
 self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -964,3 +985,27 @@ async def test_push_after_replacing_existing_registration() -> None:
         assert [r["registrationId"] for r in after] == [before[0]["registrationId"]]
         await _deliver_push(context, page, site.base_url, "replaced")
         await _dispatch_notificationclick(page)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["", "/app"])
+async def test_service_worker_script_sends_encrypted_request(prefix: str) -> None:
+    site = _make_site(prefix=prefix, service_worker_script=_TRANSPORT_FETCH_SCRIPT)
+    async with _serve(site, prefix), _browser() as context:
+        page = await _open_established(context, site)
+        posts_before = len(site.recorder.transport_posts())
+        result = await page.evaluate(
+            """new Promise((resolve) => {
+                const channel = new MessageChannel();
+                channel.port1.onmessage = (m) => resolve(m.data);
+                navigator.serviceWorker.controller.postMessage({type: "test-transport-fetch"}, [channel.port2]);
+            })"""
+        )
+        assert result == {"json": {"echo": "MARK-SWT-BODY-ECHO", "header": "MARK-SWT-HEADER"}, "health": "MARK-HEALTH-PLAIN"}
+        assert site.received["json"] == ({"value": "MARK-SWT-BODY"}, "MARK-SWT-HEADER")
+        assert site.calls["health"] == 1
+        assert len(site.recorder.transport_posts()) == posts_before + 1
+        assert [e.path for e in site.recorder.exchanges if e.method == "GET" and e.path.endswith("/health")] == [
+            prefix + "/health"
+        ]
+        site.recorder.assert_hidden("MARK-SWT-BODY", "MARK-SWT-HEADER", "/api/json")

@@ -360,7 +360,7 @@
     if (inflight.has(entry) && !(await reachable()) && inflight.has(entry) && isRead(entry.request)) entry.abort.abort();
   }
 
-  async function transport(request, config) {
+  async function transport(request, config, signal) {
     const sender = await setupSender(config);
     const plaintext = encodeRequest(request);
     const parts = [sender.header];
@@ -373,6 +373,10 @@
     const entry = { request, abort };
     const finish = () => inflight.delete(entry);
     abort.signal.addEventListener("abort", finish);
+    if (signal) {
+      if (signal.aborted) abort.abort();
+      else signal.addEventListener("abort", () => abort.abort(), { once: true });
+    }
     inflight.add(entry);
     if (request.mode === "navigate") void watchNavigation(entry);
     try {
@@ -397,12 +401,12 @@
     }
   }
 
-  async function send(request, allowResend) {
+  async function send(request, allowResend, signal) {
     try {
-      return await transport(request, await loadConfig(false));
+      return await transport(request, await loadConfig(false), signal);
     } catch (error) {
       if (!(error instanceof Rejected)) throw error;
-      if (error.reason === "key") return transport(request, await loadConfig(true));
+      if (error.reason === "key") return transport(request, await loadConfig(true), signal);
       if (error.reason === "version" && allowResend) return resendWithUpdatedWorker(request);
       throw error;
     }
@@ -413,10 +417,10 @@
     return found ? found[1] : null;
   }
 
-  async function exchange(request, allowResend) {
+  async function exchange(request, allowResend, signal) {
     let current = request;
     for (let i = 0; i < 20; i++) {
-      const response = await send(current, allowResend);
+      const response = await send(current, allowResend, signal);
       const location = headerValue(response.headers || [], "location");
       if (response.passthrough || !REDIRECT_STATUS.has(response.status) || !location) return response;
       if (current.mode === "navigate" || current.redirect === "manual") return response;
@@ -597,6 +601,33 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
       return request.mode === "navigate" ? errorPage() : Response.error();
     }
   }
+
+  // pyfltr: allow-comment Service Workerが自分で呼んだfetchはfetchイベントを起こさないため、取り込んだスクリプト向けに暗号化した送信の入口を公開する。
+  async function transportFetch(input, init) {
+    const request = new Request(input, init);
+    if (!shouldHandle(request)) return fetch(request);
+    if (request.signal.aborted) throw request.signal.reason;
+    try {
+      const hasBody = request.method !== "GET" && request.method !== "HEAD";
+      const referrer = /^https?:/.test(request.referrer) ? request.referrer : null;
+      const data = {
+        method: request.method,
+        url: request.url,
+        headers: referrer ? [...request.headers, ["referer", referrer]] : [...request.headers],
+        body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
+        redirect: request.redirect,
+        mode: request.mode,
+        clientId: null,
+        order: ++requestCount,
+      };
+      return await toResponse(await exchange(data, true, request.signal), data);
+    } catch (error) {
+      if (request.signal.aborted) throw request.signal.reason;
+      throw new TypeError(`pytilpack transport: encrypted request failed: ${error}`);
+    }
+  }
+
+  self.pytilpackTransport = Object.freeze({ fetch: transportFetch });
 
   self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
   self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));

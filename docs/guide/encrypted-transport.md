@@ -80,6 +80,7 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app, service_worker_script_fil
 
 - 取り込んだ処理の`push`・`notificationclick`などのイベントは動く。
   `fetch`イベントはミドルウェアの処理が先に応答するため、取り込んだ処理の`fetch`の応答は使われない。
+- 取り込んだ処理から自分のサーバーへ要求を送る時は、`fetch`の代わりに`self.pytilpackTransport.fetch`を使う（下の「取り込んだ処理からの要求」）。
 - `importScripts`による取り込みは使わない。
   `importScripts`の取得はService Workerを経由しないため、ミドルウェアが拒否する（下の「保護の範囲」）。
 - 導入後は`navigator.serviceWorker.register`による自前のスクリプトの登録をやめる。
@@ -90,6 +91,36 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app, service_worker_script_fil
   Push APIの仕様では購読は登録に結び付くため、置き換え後も購読は残る。
   自動試験のブラウザでは購読を作れないため、購読が実際に残ることは確かめていない（確かめているのは、置き換えの前後で登録が同じであることと、取り込んだ処理へ`push`が届いて通知を出すこと）。
   移行後に`registration.pushManager.getSubscription()`が`null`を返したら購読し直す処理を入れておく。
+
+#### 取り込んだ処理からの要求
+
+Service Workerの中で`fetch`を呼んでも同じService Workerの`fetch`イベントは起きないため、その要求は暗号化されない。
+暗号化が有効な時、ミドルウェアは対象外でないパスへの暗号化しない要求を403で拒否する。
+取り込んだ処理から自分のサーバーへ要求を送る時は、`self.pytilpackTransport.fetch`を使う。
+引数と戻り値は`fetch`と同じで、`Request`かURLと、要求の設定（`method`・`headers`・`body`・`redirect`・`signal`など）を受け取り、`Response`で解決する`Promise`を返す。
+
+```javascript
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil((async () => {
+    const subscription = await self.registration.pushManager.subscribe(event.oldSubscription.options);
+    await self.pytilpackTransport.fetch(new URL("api/push-subscription", self.registration.scope), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(subscription),
+    });
+  })());
+});
+```
+
+- 相対URLはService WorkerのスクリプトのURL（受付パスの下の`sw.js`）を基準に解決される。
+  例の`api/push-subscription`をそのまま渡すと`/__transport/api/push-subscription`になるため、例のように`self.registration.scope`（URLの前置き）を基準にURLを組み立てる。
+- 対象外のパス、スコープの外、他のオリジンへの要求は、`fetch`と同じく暗号化せずに送る。
+- 鍵の変更とpytilpackの更新による形式の版の不一致は、画面からの要求と同じく自動で再送する。
+  リダイレクトも`redirect`の指定どおりに扱う。
+- 通信の失敗は`TypeError`で拒否する（`fetch`のネットワークエラーと同じ）。更新系の要求が二重に実行されないよう、自動では再送しない。
+- 要求の`Referer`は付けない（`referrer`へURLを明示した時だけ付ける）。
+- 応答を読み終えるまでService Workerが止まらないよう、イベントの処理の中では`event.waitUntil`へ渡す。
+- 解除モード（`uninstall=True`）では取り込んだ処理も読み込まれない。
 
 ### SharedWorkerとDedicated Worker
 
