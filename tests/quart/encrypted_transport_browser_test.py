@@ -2,6 +2,7 @@ import asyncio
 import collections
 import contextlib
 import dataclasses
+import datetime as dt
 import logging
 import os
 import pathlib
@@ -707,6 +708,29 @@ async def test_no_automatic_resend_on_failure(fault: str, locale: str) -> None:
         assert ("サーバーと通信できませんでした。" if locale == "ja-JP" else "Could not communicate with the server.") in text
         assert ("暗号化" if locale == "ja-JP" else "encrypt") not in text
         assert "MARK-INDEX-BODY" not in await page.content()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failures", [1, 3])
+async def test_repeated_reload_on_error_page(failures: int) -> None:
+    site = _make_site()
+    async with _serve(site), _browser(locale="ja-JP") as context:
+        # pyfltr: allow-comment 試験が遅くても、起動用ページが読み直しの繰り返しとみなす10秒以内に収める。
+        await context.clock.set_fixed_time(dt.datetime.now(dt.UTC))
+        page = await _open_established(context, site)
+        reload_button = page.get_by_role("button", name="再読み込み")
+        site.recorder.fault = "503"
+        await page.reload()
+        await reload_button.wait_for()
+        for _ in range(failures):
+            await page.evaluate("window.previousPage = true")
+            await reload_button.click()
+            await page.wait_for_function(
+                "!window.previousPage && document.getElementById('pytilpack-transport-reload') !== null"
+            )
+        site.recorder.fault = None
+        await reload_button.click()
+        await page.wait_for_selector("#title")
 
 
 _HTTP1_CONNECTION_LIMIT = 6

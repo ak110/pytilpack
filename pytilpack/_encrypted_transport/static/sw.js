@@ -562,6 +562,10 @@
     return new Response(nullBody ? null : response.body, { status: response.status, headers });
   }
 
+  // pyfltr: allow-comment bootstrap.htmlが読み直しの繰り返しを数える記録のキーと同じ値にする。
+  // pyfltr: allow-comment 利用者が押した再読み込みは繰り返しに数えないよう、押した時に記録を消す。
+  const BOOTSTRAP_KEY = "pytilpack-transport-bootstrap";
+
   function errorPage() {
     const ja = (self.navigator.language || "").startsWith("ja");
     const title = ja ? "ページを表示できません" : "This page cannot be displayed";
@@ -574,6 +578,10 @@
 document.getElementById("pytilpack-transport-reload").addEventListener("click", async () => {
   const registration = await navigator.serviceWorker.getRegistration(${scope});
   if (registration) await registration.unregister();
+  try {
+    sessionStorage.removeItem("${BOOTSTRAP_KEY}");
+  } catch {
+  }
   location.reload();
 });
 </script></body></html>`;
