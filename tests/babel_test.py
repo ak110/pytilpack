@@ -9,12 +9,10 @@ import pytest
 import pytilpack.babel
 import pytilpack.i18n
 
-LOCALES_DIR = pathlib.Path(__file__).parent / "fixtures" / "locales"
-
 
 @pytest.fixture(name="i18n_ja")
-def _i18n_ja() -> typing.Generator[None, None, None]:
-    state = pytilpack.i18n.I18nState(LOCALES_DIR, default_locale="ja")
+def _i18n_ja(locales_dir: pathlib.Path) -> typing.Generator[None, None, None]:
+    state = pytilpack.i18n.I18nState(locales_dir, default_locale="ja")
     tokens = pytilpack.i18n.activate(state, "ja")
     yield
     pytilpack.i18n.deactivate(tokens)

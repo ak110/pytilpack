@@ -5,23 +5,21 @@ import pytest
 
 import pytilpack.i18n
 
-LOCALES_DIR = pathlib.Path(__file__).parent / "fixtures" / "locales"
 
-
-def test_i18n_state_init() -> None:
-    state = pytilpack.i18n.I18nState(LOCALES_DIR, default_locale="en")
+def test_i18n_state_init(locales_dir: pathlib.Path) -> None:
+    state = pytilpack.i18n.I18nState(locales_dir, default_locale="en")
     assert "ja" in state.supported_locales
     assert state.domain == "messages"
     assert state.default_locale == "en"
 
 
-def test_i18n_state_explicit_locales() -> None:
-    state = pytilpack.i18n.I18nState(LOCALES_DIR, locales=["ja"], default_locale="en")
+def test_i18n_state_explicit_locales(locales_dir: pathlib.Path) -> None:
+    state = pytilpack.i18n.I18nState(locales_dir, locales=["ja"], default_locale="en")
     assert state.supported_locales == ["ja"]
 
 
-def test_activate_deactivate() -> None:
-    state = pytilpack.i18n.I18nState(LOCALES_DIR, default_locale="en")
+def test_activate_deactivate(locales_dir: pathlib.Path) -> None:
+    state = pytilpack.i18n.I18nState(locales_dir, default_locale="en")
     assert not pytilpack.i18n.is_active()
     tokens = pytilpack.i18n.activate(state, "ja")
     try:
@@ -33,8 +31,8 @@ def test_activate_deactivate() -> None:
     assert not pytilpack.i18n.is_active()
 
 
-def test_gettext() -> None:
-    state = pytilpack.i18n.I18nState(LOCALES_DIR, default_locale="en")
+def test_gettext(locales_dir: pathlib.Path) -> None:
+    state = pytilpack.i18n.I18nState(locales_dir, default_locale="en")
     tokens = pytilpack.i18n.activate(state, "ja")
     try:
         assert pytilpack.i18n.gettext_func("Hello") == "こんにちは"
@@ -54,8 +52,8 @@ def test_get_state_without_activate() -> None:
         pytilpack.i18n.get_state()
 
 
-def test_set_locale() -> None:
-    state = pytilpack.i18n.I18nState(LOCALES_DIR, default_locale="en")
+def test_set_locale(locales_dir: pathlib.Path) -> None:
+    state = pytilpack.i18n.I18nState(locales_dir, default_locale="en")
     tokens = pytilpack.i18n.activate(state, "en")
     try:
         assert pytilpack.i18n.gettext_func("Hello") == "Hello"
@@ -66,8 +64,8 @@ def test_set_locale() -> None:
 
 
 @pytest.mark.asyncio
-async def test_locale_isolation_between_tasks() -> None:
-    state = pytilpack.i18n.I18nState(LOCALES_DIR, default_locale="en")
+async def test_locale_isolation_between_tasks(locales_dir: pathlib.Path) -> None:
+    state = pytilpack.i18n.I18nState(locales_dir, default_locale="en")
     activated = asyncio.Barrier(2)
     translated = asyncio.Barrier(2)
 

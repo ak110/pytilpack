@@ -6,15 +6,13 @@ import quart
 import pytilpack.i18n
 import pytilpack.quart.i18n
 
-LOCALES_DIR = pathlib.Path(__file__).parent.parent / "fixtures" / "locales"
-
 
 @pytest.fixture(name="app")
-def _app(request: pytest.FixtureRequest) -> quart.Quart:
+def _app(request: pytest.FixtureRequest, locales_dir: pathlib.Path) -> quart.Quart:
     default_locale = getattr(request, "param", "en")
     app = quart.Quart(__name__)
     app.config["TESTING"] = True
-    pytilpack.quart.i18n.init_app(app, LOCALES_DIR, supported_locales=["en", "ja"], default_locale=default_locale)
+    pytilpack.quart.i18n.init_app(app, locales_dir, supported_locales=["en", "ja"], default_locale=default_locale)
 
     @app.route("/hello")
     async def hello() -> str:
@@ -66,7 +64,7 @@ async def test_jinja2_template(app: quart.Quart) -> None:
 
 
 @pytest.mark.asyncio
-async def test_i18n_state_deactivated_after_request() -> None:
+async def test_i18n_state_deactivated_after_request(locales_dir: pathlib.Path) -> None:
     app = quart.Quart(__name__)
     states: list[bool] = []
 
@@ -75,7 +73,7 @@ async def test_i18n_state_deactivated_after_request() -> None:
         del error
         states.append(pytilpack.i18n.is_active())
 
-    pytilpack.quart.i18n.init_app(app, LOCALES_DIR, default_locale="en")
+    pytilpack.quart.i18n.init_app(app, locales_dir, default_locale="en")
 
     @app.route("/hello")
     async def hello() -> str:
