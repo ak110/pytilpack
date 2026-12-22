@@ -566,8 +566,8 @@
     const ja = (self.navigator.language || "").startsWith("ja");
     const title = ja ? "ページを表示できません" : "This page cannot be displayed";
     const message = ja
-      ? "サーバーとの暗号化した通信に失敗しました。再読み込みすると、URLは暗号化されずに送信されます。"
-      : "The encrypted connection to the server failed. If you reload, the URL is sent unencrypted.";
+      ? "サーバーと通信できませんでした。［再読み込み］を押すと、接続をやり直します。"
+      : "Could not communicate with the server. Press Reload to connect again.";
     const label = ja ? "再読み込み" : "Reload";
     const scope = JSON.stringify(SCOPE).replace(/</g, "\\u003c");
     const html = `<!doctype html><html lang="${ja ? "ja" : "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body><p>${message}</p><button id="pytilpack-transport-reload" type="button" style="font:inherit;min-height:44px">${label}</button><script>

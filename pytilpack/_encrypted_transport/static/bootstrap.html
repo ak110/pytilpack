@@ -41,8 +41,8 @@
   const recent = state.url === location.href && now - state.time < 10000;
   if (recent && state.count >= 2) {
     show(
-      "The page could not be loaded through the encrypted connection. Reload to try again. The URL may be sent unencrypted when you reload.",
-      "暗号化した通信でページを読み込めませんでした。再読み込みで再試行できます。その際、URLが暗号化されずに送信される場合があります。",
+      "The page could not be loaded. Reload the page in your browser.",
+      "ページを読み込めませんでした。ブラウザーで再読み込みしてください。",
       "Failed to load",
       "読み込みに失敗しました",
     );

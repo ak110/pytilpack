@@ -613,8 +613,8 @@ _BOOTSTRAP_TITLES = {
     "ja-JP": {"sw": "Service Workerが必要です", "failed": "読み込みに失敗しました"},
 }
 _BOOTSTRAP_MESSAGES = {
-    "en-US": {"sw": "Enable Service Workers", "failed": "could not be loaded through the encrypted"},
-    "ja-JP": {"sw": "Service Workerを有効", "failed": "暗号化した通信でページを読み込めませんでした"},
+    "en-US": {"sw": "Enable Service Workers", "failed": "The page could not be loaded."},
+    "ja-JP": {"sw": "Service Workerを有効", "failed": "ページを読み込めませんでした。"},
 }
 
 
@@ -654,7 +654,7 @@ async def test_bootstrap_repeated_failure_title(locale: str) -> None:
         assert await page.title() == _BOOTSTRAP_TITLES[locale]["failed"]
         text = await page.inner_text("body")
         assert ("再読み込み" if locale == "ja-JP" else "Reload") in text
-        assert ("URLが暗号化されず" if locale == "ja-JP" else "URL may be sent unencrypted") in text
+        assert ("暗号化" if locale == "ja-JP" else "encrypt") not in text
         assert site.calls["index"] == 0
 
 
@@ -701,7 +701,9 @@ async def test_no_automatic_resend_on_failure(fault: str, locale: str) -> None:
         await page.goto(site.base_url + "/")
         await page.wait_for_selector("#pytilpack-transport-reload")
         assert await page.get_by_role("button", name="再読み込み" if locale == "ja-JP" else "Reload").is_visible()
-        assert ("URLは暗号化されず" if locale == "ja-JP" else "URL is sent unencrypted") in await page.inner_text("body")
+        text = await page.inner_text("body")
+        assert ("サーバーと通信できませんでした。" if locale == "ja-JP" else "Could not communicate with the server.") in text
+        assert ("暗号化" if locale == "ja-JP" else "encrypt") not in text
         assert "MARK-INDEX-BODY" not in await page.content()
 
 
