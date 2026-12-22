@@ -38,6 +38,8 @@ if not _installed("chromium"):
 pytestmark = pytest.mark.timeout(120)
 
 _EXCLUDE = ["/_pytilpack_quart_dummy", "/health"]
+# pyfltr: allow-comment Firefoxはページの表示後にfaviconを読み込む。Service Workerを通すと、試験が応答を止める通信に混ざる。
+_EXCLUDE_WITH_FAVICON = [*_EXCLUDE, "/favicon.ico"]
 
 
 @dataclasses.dataclass
@@ -660,7 +662,7 @@ async def test_bootstrap_repeated_failure_title(locale: str) -> None:
 
 @pytest.mark.asyncio
 async def test_excluded_favicon_reaches_app_while_bootstrap_shown() -> None:
-    site = _make_site(exclude_paths=[*_EXCLUDE, "/favicon.ico"])
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
 
     @site.app.route("/favicon.ico")
     async def favicon():
@@ -739,7 +741,7 @@ def _engine(request: pytest.FixtureRequest) -> str:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("close_page", [True, False])
 async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bool) -> None:
-    site = _make_site()
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
     async with _serve(site), _browser(engine=engine) as context:
         page = await _open_established(context, site)
         write, *reads = await _fill_connections(page, site)
@@ -757,7 +759,7 @@ async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bo
 
 @pytest.mark.asyncio
 async def test_abandoned_navigations_do_not_interrupt_later_page(engine: str) -> None:
-    site = _make_site()
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
     async with _serve(site), _browser(engine=engine) as context:
         page = await _open_established(context, site)
         site.recorder.fault = "stall"
