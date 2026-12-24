@@ -1,8 +1,11 @@
 import concurrent.futures
 import multiprocessing
+import multiprocessing.synchronize
 import os
 import pathlib
+import secrets
 import sys
+import time
 import typing
 
 import pytest
@@ -50,22 +53,31 @@ def test_generate_secret_key_permission_with_open_umask(tmp_path: pathlib.Path, 
 
 def test_generate_secret_key_concurrent(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "secret_key"
-    for _ in range(2):
-        path.unlink(missing_ok=True)
+    context = multiprocessing.get_context("spawn")
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=2, mp_context=context, initializer=_prepare_worker, initargs=(context.Barrier(2),)
+    ) as process_executor:
+        process_futures = [process_executor.submit(_run_threads, path, 2) for _ in range(2)]
+        results = sum(
+            (future.result() for future in concurrent.futures.as_completed(process_futures)),
+            [],
+        )
 
-        with concurrent.futures.ProcessPoolExecutor(
-            max_workers=2, mp_context=multiprocessing.get_context("spawn")
-        ) as process_executor:
-            process_futures = [process_executor.submit(_run_threads, path, 2) for _ in range(2)]
-            results = sum(
-                (future.result() for future in concurrent.futures.as_completed(process_futures)),
-                [],
-            )
+    assert len(results) == 4
+    saved_key = path.read_bytes()
+    assert len(saved_key) == 17
+    assert results == [saved_key] * 4
 
-        assert len(results) == 4
-        saved_key = path.read_bytes()
-        assert len(saved_key) == 17
-        assert results == [saved_key] * 4
+
+def _prepare_worker(barrier: multiprocessing.synchronize.Barrier) -> None:
+    original_token_bytes = secrets.token_bytes
+
+    def slow_token_bytes(nbytes: int | None = None) -> bytes:
+        time.sleep(0.2)
+        return original_token_bytes(nbytes)
+
+    secrets.token_bytes = slow_token_bytes
+    barrier.wait(timeout=30)
 
 
 def _run_threads(path: pathlib.Path, thread_count: int) -> list[bytes]:

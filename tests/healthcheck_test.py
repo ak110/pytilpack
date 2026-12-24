@@ -1,5 +1,7 @@
 import contextvars
 import datetime as dt
+import logging
+import threading
 import types
 
 import pytest
@@ -100,3 +102,27 @@ async def test_checked_local_time_and_failure_log(caplog: pytest.LogCaptureFixtu
     assert "db" in caplog.text
     assert "ValueError" in caplog.text
     assert "テストエラー" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_run_sync_check_in_other_thread() -> None:
+    threads: list[int] = []
+
+    def record_thread() -> None:
+        threads.append(threading.get_ident())
+
+    result = await pytilpack.healthcheck.run([pytilpack.healthcheck.make_entry("sync", record_thread)])
+    assert result["status"] == "ok"
+    assert len(threads) == 1
+    assert threads[0] != threading.get_ident()
+
+
+@pytest.mark.asyncio
+async def test_failure_log_dedup_window(caplog: pytest.LogCaptureFixture) -> None:
+    checks = [pytilpack.healthcheck.make_entry("dedup-window", mock_fail_check)]
+    first = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+    for minutes in (0, 5, 15):
+        now = first + dt.timedelta(minutes=minutes)
+        await pytilpack.healthcheck.run(checks, dedup_window=dt.timedelta(minutes=10), now=now)
+    levels = [record.levelno for record in caplog.records if "dedup-window" in record.message]
+    assert levels == [logging.WARNING, logging.INFO, logging.WARNING]

@@ -557,7 +557,7 @@ def _write_shared_log(log_path: pathlib.Path, writer: str, count: int) -> None:
     logger.addHandler(handler)
     try:
         for i in range(count):
-            logger.info(f"{writer}-{i:04d}-{'x' * 40}")
+            logger.info(f"{writer}-{i:04d}-{'あ' * 40}")
     finally:
         logger.removeHandler(handler)
         handler.close()
@@ -580,10 +580,10 @@ def test_multiprocess_file_handler_processes(tmp_path: pathlib.Path) -> None:
             future.result(timeout=50)
 
     lines = _read_generations(log_path)
-    assert sorted(lines) == sorted(f"{writer}-{i:04d}-{'x' * 40}" for writer in ("a", "b") for i in range(count))
+    assert sorted(lines) == sorted(f"{writer}-{i:04d}-{'あ' * 40}" for writer in ("a", "b") for i in range(count))
     for writer in ("a", "b"):
         assert [line for line in lines if line.startswith(f"{writer}-")] == [
-            f"{writer}-{i:04d}-{'x' * 40}" for i in range(count)
+            f"{writer}-{i:04d}-{'あ' * 40}" for i in range(count)
         ]
     assert len(list(tmp_path.glob("shared.log.*[0-9]"))) > 1
 

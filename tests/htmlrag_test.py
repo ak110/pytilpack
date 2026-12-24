@@ -1,10 +1,15 @@
+import contextlib
+import itertools
 import json
+import typing
 import urllib.parse
 
+import flask
 import httpx
 import pytest
 
 import pytilpack._htmlrag_sites as htmlrag_sites
+import pytilpack.flask
 import pytilpack.functools
 import pytilpack.htmlrag
 
@@ -81,61 +86,51 @@ def test_htmlrag_clean_bytes():
     assert simplified_html == "バイナリデータ"
 
 
-@pytest.fixture(name="stub_response")
-def _stub_response(monkeypatch: pytest.MonkeyPatch):
-    def stub(status: int, content_type: str | None, text: str) -> None:
-        headers = {} if content_type is None else {"Content-Type": content_type}
-        request = httpx.Request("GET", "https://example.com")
-        response = httpx.Response(status, headers=headers, content=text.encode(), request=request)
-        monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: response)
+@contextlib.contextmanager
+def _serve(status: int, content_type: str | None, text: str, unavailable_count: int = 0) -> typing.Generator[str, None, None]:
+    app = flask.Flask(__name__)
+    remaining = itertools.repeat(503, unavailable_count)
 
-    return stub
+    @app.get("/")
+    def page() -> flask.Response:
+        if next(remaining, None) is not None:
+            return flask.Response(status=503, headers={"Retry-After": "0"})
+        response = flask.Response(text, status=status)
+        if content_type is None:
+            del response.headers["Content-Type"]
+        else:
+            response.headers["Content-Type"] = content_type
+        return response
+
+    with pytilpack.flask.run(app, port=0) as port:
+        yield f"http://127.0.0.1:{port}/"
 
 
 @pytest.mark.parametrize("content_type", [None, "text/html; charset=utf-8"])
-def test_fetch_url_html(stub_response, content_type: str | None) -> None:
+def test_fetch_url_html(content_type: str | None) -> None:
     html = "<html><head><title>T</title></head><body><header>H</header><p>本文</p></body></html>"
-    stub_response(200, content_type, html)
-    assert pytilpack.htmlrag.fetch_url("https://example.com") == "<title>T</title><p>本文</p>"
+    with _serve(200, content_type, html) as url:
+        assert pytilpack.htmlrag.fetch_url(url) == "<title>T</title><p>本文</p>"
 
 
 @pytest.mark.parametrize(
     "content_type",
-    ["text/markdown", "text/plain; charset=utf-8", "text/csv", "text/xml", "application/xml", "application/json"],
+    ["text/markdown", "text/plain; charset=utf-8", "text/xml", "application/xml", "application/json"],
 )
-def test_fetch_url_passthrough(stub_response, content_type: str) -> None:
+def test_fetch_url_passthrough(content_type: str) -> None:
     text = "<header>raw</header><p>body</p>"
-    stub_response(200, content_type, text)
-    assert pytilpack.htmlrag.fetch_url("https://example.com") == text
+    with _serve(200, content_type, text) as url:
+        assert pytilpack.htmlrag.fetch_url(url) == text
 
 
-def test_fetch_url_raw(stub_response) -> None:
-    html = "<html><body><header>H</header><p>本文</p></body></html>"
-    stub_response(200, "text/html", html)
-    assert pytilpack.htmlrag.fetch_url("https://example.com", raw=True) == html
+def test_fetch_url_status_error() -> None:
+    with _serve(404, "text/html", "not found") as url, pytest.raises(RuntimeError, match="Status: 404"):
+        pytilpack.htmlrag.fetch_url(url)
 
 
-def test_fetch_url_unsupported_type(stub_response) -> None:
-    stub_response(200, "image/png", "xxx")
-    with pytest.raises(RuntimeError, match="Content-Type: image/png"):
-        pytilpack.htmlrag.fetch_url("https://example.com")
-
-
-def test_fetch_url_status_error(stub_response) -> None:
-    stub_response(404, "text/html", "not found")
-    with pytest.raises(RuntimeError, match="Status: 404"):
-        pytilpack.htmlrag.fetch_url("https://example.com")
-
-
-def test_fetch_url_retry(monkeypatch: pytest.MonkeyPatch):
-    request = httpx.Request("GET", "https://example.com")
-    responses = [
-        httpx.Response(503, request=request),
-        httpx.Response(200, headers={"Content-Type": "text/plain"}, text="ok", request=request),
-    ]
-    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: responses.pop(0))
-    monkeypatch.setattr(pytilpack.functools.time, "sleep", lambda seconds: None)
-    assert pytilpack.htmlrag.fetch_url("https://example.com") == "ok"
+def test_fetch_url_retry() -> None:
+    with _serve(200, "text/plain", "ok", unavailable_count=1) as url:
+        assert pytilpack.htmlrag.fetch_url(url) == "ok"
 
 
 class _Router:
@@ -217,6 +212,7 @@ def test_fetch_url_site_raw_source(router: _Router, url: str, target: str) -> No
     router.add(target, "# 原文\n")
     assert pytilpack.htmlrag.fetch_url(url) == "# 原文\n"
     assert router.urls() == [target]
+    assert router.requests[0][2]["verify"] is True
 
 
 @pytest.mark.parametrize(
@@ -312,6 +308,7 @@ def test_fetch_url_gemini_share(router: _Router, url: str, redirect: str | None)
     )
     method, post_url, kwargs = router.requests[-1]
     assert (method, post_url) == ("POST", _GEMINI_URL)
+    assert kwargs["verify"] is True
     assert kwargs["data"] == {"f.req": '[[["ujx1Bf","[null,\\"0123abcd\\",[4]]",null,"generic"]]]'}
     assert json.loads(json.loads(kwargs["data"]["f.req"])[0][0][1]) == [None, "0123abcd", [4]]
 

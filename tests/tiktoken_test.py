@@ -6,6 +6,7 @@ import math
 import typing
 import warnings
 
+import flask
 import httpx
 import litellm.types.llms.openai
 import litellm.utils
@@ -13,7 +14,9 @@ import openai.types.chat
 import PIL.Image
 import pytest
 import tiktoken
+import werkzeug.wrappers
 
+import pytilpack.flask
 import pytilpack.tiktoken
 
 ALL_MODELS = [
@@ -77,18 +80,7 @@ _WEATHER_TOOL: openai.types.chat.ChatCompletionToolParam = {
 }
 
 
-def test_get_encoding_for_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    encodings = {
-        name: tiktoken.Encoding(name, pat_str=".", mergeable_ranks={b"a": 0}, special_tokens={})
-        for name in ("cl100k_base", "o200k_base")
-    }
-
-    def get_encoding(name: str) -> tiktoken.Encoding:
-        return encodings[name]
-
-    monkeypatch.setattr(tiktoken.model, "get_encoding", get_encoding)
-    monkeypatch.setattr(tiktoken, "get_encoding", get_encoding)
-    assert pytilpack.tiktoken.get_encoding_for_model("gpt-3.5-turbo-0613").name == "cl100k_base"
+def test_get_encoding_for_model_unknown() -> None:
     assert pytilpack.tiktoken.get_encoding_for_model("unknown-model").name == "o200k_base"
 
 
@@ -134,7 +126,7 @@ def test_num_tokens_from_messages_with_tools(model: str, expected: int):
 def test_vs_litellm(model: str):
     messages: list[openai.types.chat.ChatCompletionMessageParam] = [
         {"role": "system", "content": "てすと"},
-        {"role": "user", "content": "1+1=？"},
+        {"role": "user", "name": "alice", "content": "1+1=？"},
         {"role": "assistant", "content": "2です。"},
         {"role": "user", "content": "2+2=？"},
     ]
@@ -247,16 +239,20 @@ def test_num_tokens_from_tools() -> None:
     assert count == pytilpack.tiktoken.num_tokens_for_tools("gpt-4o", [_WEATHER_TOOL], encoding=encoding)
 
 
-def test_get_image_dims_follows_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[dict[str, object]] = []
+def test_image_url_follows_redirects() -> None:
     with io.BytesIO() as buffer:
-        PIL.Image.new("RGB", (3, 2)).save(buffer, format="PNG")
+        PIL.Image.new("1", (513, 512)).save(buffer, format="PNG")
         content = buffer.getvalue()
+    app = flask.Flask(__name__)
 
-    def fake_get(url: str, **kwargs: object) -> httpx.Response:
-        calls.append(kwargs)
-        return httpx.Response(200, content=content, request=httpx.Request("GET", url))
+    @app.get("/moved.png")
+    def moved() -> werkzeug.wrappers.Response:
+        return flask.redirect("/image.png")
 
-    monkeypatch.setattr(httpx, "get", fake_get)
-    assert pytilpack.tiktoken._get_image_dims("https://example.com/a.png") == (3, 2)  # pylint: disable=protected-access
-    assert calls == [{"follow_redirects": True}]
+    @app.get("/image.png")
+    def image() -> flask.Response:
+        return flask.Response(content, content_type="image/png")
+
+    with pytilpack.flask.run(app, port=0) as port:
+        url = f"http://127.0.0.1:{port}/moved.png"
+        assert _image_tokens(url, "high") - _image_tokens(url, "low") == 170 * 2

@@ -58,7 +58,7 @@ def _app() -> quart.Quart:
 
     @app.route("/login")
     async def login():
-        pytilpack.quart_auth.login_user("user1")
+        pytilpack.quart_auth.login_user("user1", remember="session_only" not in quart.request.args)
         return "logged in"
 
     @app.route("/logout")
@@ -160,6 +160,13 @@ async def test_current_user_authenticated(
         response = await client.get("/user")
         text = await response.get_data(as_text=True)
         assert text == "User: test user"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("path", "remembered"), [("/login", True), ("/login?session_only", False)])
+async def test_login_remember(client: quart.typing.TestClientProtocol, path: str, remembered: bool) -> None:
+    response = await client.get(path)
+    assert ("Max-Age=" in response.headers["Set-Cookie"]) == remembered
 
 
 @pytest.mark.asyncio

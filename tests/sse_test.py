@@ -46,69 +46,48 @@ def test_sse_non_sse_line_separators_not_split(sep: str) -> None:
     assert msg.to_str() == f"data: before{sep}after\n\n"
 
 
+async def _next_non_ping_message(messages: typing.AsyncGenerator[typing.Any, None]) -> str:
+    async with asyncio.timeout(5):
+        while (message := await anext(messages)) == ": ping\n\n":
+            pass
+    return message
+
+
 @pytest.mark.asyncio
-async def test_generator(monkeypatch: pytest.MonkeyPatch) -> None:
-    waiting = asyncio.Event()
+async def test_generator() -> None:
+    interval = 0.05
     release = asyncio.Event()
-    original_wait_for = asyncio.wait_for
-    waits = 0
 
-    async def wait_for(awaitable: typing.Any, timeout: float) -> typing.Any:
-        nonlocal waits
-        waits += 1
-        assert 50 < timeout <= 60
-        if waits == 2:
-            await original_wait_for(waiting.wait(), timeout=5)
-            awaitable.cancel()
-            raise TimeoutError
-        return await original_wait_for(awaitable, timeout=5)
-
-    monkeypatch.setattr(pytilpack.sse.asyncio, "wait_for", wait_for)
-
-    @pytilpack.sse.generator(interval=60)
+    @pytilpack.sse.generator(interval=interval)
     async def generate() -> typing.AsyncGenerator[str | pytilpack.sse.SSE, None]:
         yield "data: raw"
-        waiting.set()
-        await original_wait_for(release.wait(), timeout=5)
+        await release.wait()
         yield pytilpack.sse.SSE("updated", event="update", id="123")
 
     async with contextlib.aclosing(generate()) as messages:
-        assert await original_wait_for(anext(messages), timeout=5) == "data: raw\n\n"
-        assert await original_wait_for(anext(messages), timeout=5) == ": ping\n\n"
+        assert await _next_non_ping_message(messages) == "data: raw\n\n"
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        async with asyncio.timeout(5):
+            assert [await anext(messages) for _ in range(3)] == [": ping\n\n"] * 3
+        assert loop.time() - start >= interval * 1.5
         release.set()
-        assert await original_wait_for(anext(messages), timeout=5) == "event: update\nid: 123\ndata: updated\n\n"
+        assert await _next_non_ping_message(messages) == "event: update\nid: 123\ndata: updated\n\n"
         with pytest.raises(StopAsyncIteration):
-            await original_wait_for(anext(messages), timeout=5)
+            await _next_non_ping_message(messages)
 
 
 @pytest.mark.asyncio
-async def test_generator_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_generator_cancel() -> None:
     cleanup_called = False
     cancelled = False
-    waiting = asyncio.Event()
-    release = asyncio.Event()
-    original_wait_for = asyncio.wait_for
-    waits = 0
 
-    async def wait_for(awaitable: typing.Any, timeout: float, **kwargs: typing.Any) -> typing.Any:
-        del kwargs
-        nonlocal waits
-        waits += 1
-        if waits > 1:
-            await original_wait_for(waiting.wait(), timeout=5)
-            raise TimeoutError
-        return await original_wait_for(awaitable, timeout=timeout)
-
-    monkeypatch.setattr(pytilpack.sse.asyncio, "wait_for", wait_for)
-
-    @pytilpack.sse.generator(interval=0.15)
+    @pytilpack.sse.generator(interval=0.05)
     async def generate() -> typing.AsyncGenerator[str, None]:
         nonlocal cleanup_called, cancelled
         try:
             yield "data: msg1\n\n"
-            waiting.set()
-            await release.wait()
-            yield "data: msg2\n\n"
+            await asyncio.Event().wait()
         except asyncio.CancelledError:
             cancelled = True
             raise
@@ -116,17 +95,11 @@ async def test_generator_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
             cleanup_called = True
 
     gen = generate()
-    assert await anext(gen) == "data: msg1\n\n"
-    next_message = asyncio.create_task(anext(gen))
-    await original_wait_for(waiting.wait(), timeout=5)
-    assert await original_wait_for(next_message, timeout=5) == ": ping\n\n"
-    close_task = asyncio.create_task(gen.aclose())
-    try:
-        await asyncio.wait({close_task}, timeout=1)
-        assert cancelled
-    finally:
-        release.set()
-    await original_wait_for(close_task, timeout=5)
+    assert await _next_non_ping_message(gen) == "data: msg1\n\n"
+    async with asyncio.timeout(5):
+        assert await anext(gen) == ": ping\n\n"
+        await gen.aclose()
+    assert cancelled
     assert cleanup_called
 
 

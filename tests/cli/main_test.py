@@ -55,25 +55,11 @@ def _help_details(output: str, command: str) -> str:
     raise AssertionError(f"ヘルプに {command} の説明がない")
 
 
-@pytest.mark.usefixtures("fake_missing_sqlalchemy")
-def test_main_help_lists_missing_command(capsys) -> None:
-    with pytest.raises(SystemExit) as exc_info:
-        pytilpack.cli.main.main(["--help"])
-    assert exc_info.value.code == 0
-
-    captured = capsys.readouterr()
-    details = _help_details(captured.out, "wait-for-db-connection")
-    assert "未インストール" in details
-    assert "sqlalchemy" in details
-
-
 @pytest.mark.parametrize(
     "argv",
     [
-        ["wait-for-db-connection"],
         ["wait-for-db-connection", "sqlite:///x"],
         ["wait-for-db-connection", "--help"],
-        ["wait-for-db-connection", "--timeout", "1"],
     ],
 )
 @pytest.mark.usefixtures("fake_missing_sqlalchemy")

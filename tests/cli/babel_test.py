@@ -8,7 +8,7 @@ def test_babel_cli_catalog_lifecycle(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
     messages = source / "messages.py"
-    messages.write_text('_("hello")\n', encoding="utf-8")
+    messages.write_text('_("hello")\ntranslate("custom")\n', encoding="utf-8")
     template = tmp_path / "messages.pot"
     locales = tmp_path / "locales"
 
@@ -25,6 +25,7 @@ def test_babel_cli_catalog_lifecycle(tmp_path: Path) -> None:
 
     run("extract", str(source), "--output", str(template))
     assert 'msgid "hello"' in template.read_text(encoding="utf-8")
+    assert 'msgid "custom"' not in template.read_text(encoding="utf-8")
 
     run("init", "--locale", "ja", "--input-file", str(template), "--output-dir", str(locales))
     catalog = locales / "ja" / "LC_MESSAGES" / "messages.po"
@@ -34,10 +35,12 @@ def test_babel_cli_catalog_lifecycle(tmp_path: Path) -> None:
         original_catalog.replace('msgid "hello"\nmsgstr ""', 'msgid "hello"\nmsgstr "こんにちは"'), encoding="utf-8"
     )
 
-    messages.write_text('_("hello")\n_("welcome")\n', encoding="utf-8")
-    run("extract", str(source), "--output", str(template))
+    messages.write_text('_("hello")\n_("welcome")\ntranslate("custom")\n', encoding="utf-8")
+    run("extract", str(source), "--output", str(template), "--keywords", "_", "translate")
     run("update", "--input-file", str(template), "--output-dir", str(locales))
-    assert 'msgid "welcome"' in catalog.read_text(encoding="utf-8")
+    updated_catalog = catalog.read_text(encoding="utf-8")
+    assert 'msgid "welcome"' in updated_catalog
+    assert 'msgid "custom"' in updated_catalog
 
     run("compile", "--directory", str(locales))
     with catalog.with_suffix(".mo").open("rb") as file:

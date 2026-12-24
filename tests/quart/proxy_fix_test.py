@@ -150,6 +150,24 @@ async def test_prefix_routes_stripped_and_unstripped(path: str):
 
 
 @pytest.mark.asyncio
+async def test_forwarded_client_and_scheme() -> None:
+    app = quart.Quart(__name__)
+
+    @app.route("/")
+    async def index() -> dict[str, str | None]:
+        return {"client": quart.request.remote_addr, "url": quart.request.url}
+
+    app.asgi_app = pytilpack.quart.proxy_fix.ProxyFix(app)  # type: ignore[method-assign]
+    response = await app.test_client().get(
+        "/",
+        headers={"Host": "example.com", "X-Forwarded-For": "192.0.2.1, 192.0.2.2", "X-Forwarded-Proto": "http, https"},
+        scope_base={"client": ("127.0.0.1", 12345)},
+    )
+
+    assert await response.get_json() == {"client": "192.0.2.2", "url": "https://example.com/"}
+
+
+@pytest.mark.asyncio
 async def test_prefix_requires_path_boundary():
     app = _make_session_app()
 

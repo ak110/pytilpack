@@ -1,10 +1,12 @@
+import json
 import pathlib
 
 import flask
 import pytest
+import werkzeug.wrappers
 
-import pytilpack._htmlrag_sites as htmlrag_sites
 import pytilpack.flask
+import pytilpack.functools
 import pytilpack.htmlrag
 from pytilpack.cli.main import main
 
@@ -17,6 +19,14 @@ def _app() -> flask.Flask:
     @app.get("/")
     def page() -> str:
         return _HTML
+
+    @app.get("/moved")
+    def moved() -> werkzeug.wrappers.Response:
+        return flask.redirect("/")
+
+    @app.get("/headers")
+    def headers() -> flask.Response:
+        return flask.jsonify({name: flask.request.headers.get(name) for name in ("Accept", "User-Agent")})
 
     @app.get("/csv")
     def csv() -> flask.Response:
@@ -31,7 +41,7 @@ def _app() -> flask.Flask:
 
 def test_fetch_cli(capsys: pytest.CaptureFixture[str]) -> None:
     with pytilpack.flask.run(_app(), port=0) as port:
-        main(["fetch", f"http://127.0.0.1:{port}/"])
+        main(["fetch", f"http://127.0.0.1:{port}/moved"])
     captured = capsys.readouterr()
     assert "ローカル応答" in captured.out
     assert "取得する本文" in captured.out
@@ -61,38 +71,32 @@ def test_fetch_cli_unsupported(capsys: pytest.CaptureFixture[str]) -> None:
     assert len(err.strip().splitlines()) == 1
 
 
-@pytest.fixture(name="site_calls")
-def _site_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    calls: list[str] = []
-
-    def fetch(url: str, **kwargs) -> str:
-        del kwargs
-        calls.append(url)
-        return "専用の取得先の本文"
-
-    monkeypatch.setattr(htmlrag_sites, "fetch", fetch)
-    return calls
-
-
 @pytest.mark.parametrize(
-    ("options", "site_used"),
+    ("options", "accept", "user_agent"),
     [
-        ([], True),
-        (["--accept", pytilpack.htmlrag.DEFAULT_ACCEPT], True),
-        (["--raw"], False),
-        (["--accept=text/html"], False),
+        ([], pytilpack.htmlrag.DEFAULT_ACCEPT, pytilpack.htmlrag.get_default_user_agent()),
+        (["--accept=application/json", "--user-agent=test-agent"], "application/json", "test-agent"),
     ],
 )
-def test_fetch_cli_site_conditions(
-    capsys: pytest.CaptureFixture[str], site_calls: list[str], options: list[str], site_used: bool
+def test_fetch_cli_request_headers(
+    capsys: pytest.CaptureFixture[str], options: list[str], accept: str, user_agent: str
 ) -> None:
     with pytilpack.flask.run(_app(), port=0) as port:
-        url = f"http://127.0.0.1:{port}/"
-        main(["fetch", *options, url])
-    out = capsys.readouterr().out
-    assert ("専用の取得先の本文" in out) == site_used
-    assert ("取得する本文" in out) != site_used
-    assert site_calls == ([url] if site_used else [])
+        main(["fetch", *options, f"http://127.0.0.1:{port}/headers"])
+    assert json.loads(capsys.readouterr().out) == {"Accept": accept, "User-Agent": user_agent}
+
+
+def test_fetch_cli_certificate_verification(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, self_signed_url: str
+) -> None:
+    monkeypatch.setattr(pytilpack.functools.time, "sleep", lambda seconds: None)
+    with pytest.raises(SystemExit) as exc_info:
+        main(["fetch", self_signed_url])
+    assert exc_info.value.code == 1
+    assert "CERTIFICATE_VERIFY_FAILED" in capsys.readouterr().err
+
+    main(["fetch", "--no-verify", self_signed_url])
+    assert capsys.readouterr().out == "self-signed page\n"
 
 
 def test_fetch_cli_help(capsys: pytest.CaptureFixture[str]) -> None:

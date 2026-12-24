@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import http.server
+import json
 import pathlib
 import re
 import sys
@@ -12,8 +13,8 @@ import mcp.client.stdio
 import mcp.client.streamable_http
 import pytest
 
-import pytilpack._htmlrag_sites as htmlrag_sites
 import pytilpack.cli.mcp
+import pytilpack.functools
 import pytilpack.htmlrag
 
 
@@ -22,7 +23,8 @@ def _page_url() -> Iterator[str]:
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            body = b"MCP fixture page"
+            headers = {name: self.headers[name] for name in ("Accept", "User-Agent")}
+            body = f"MCP fixture page {json.dumps(headers)}".encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -39,9 +41,10 @@ def _page_url() -> Iterator[str]:
             thread.join()
 
 
-def _assert_fetch_result(result: mcp.types.CallToolResult) -> None:
+def _assert_fetch_result(result: mcp.types.CallToolResult, accept: str, user_agent: str) -> None:
     assert not result.is_error
-    assert any(item.type == "text" and "MCP fixture page" in item.text for item in result.content)
+    headers = json.dumps({"Accept": accept, "User-Agent": user_agent})
+    assert [item.text for item in result.content if item.type == "text"] == [f"MCP fixture page {headers}"]
 
 
 @pytest.mark.asyncio
@@ -58,8 +61,12 @@ async def test_mcp_stdio_fetch_url(page_url: str, tmp_path: pathlib.Path) -> Non
         session = await stack.enter_async_context(mcp.ClientSession(read_stream, write_stream))
         await session.initialize()
         result = await session.call_tool("fetch_url", {"url": page_url + "?token=private-query"})
-    _assert_fetch_result(result)
-    assert b"private-query" not in log.read_bytes()
+        failure = await session.call_tool("fetch_url", {"url": "invalid://private-query"})
+    _assert_fetch_result(result, pytilpack.htmlrag.DEFAULT_ACCEPT, pytilpack.htmlrag.get_default_user_agent())
+    assert any(item.type == "text" and item.text.startswith("Error: ") for item in failure.content)
+    logged = log.read_text(encoding="utf-8")
+    assert "URLの取得に失敗しました" in logged
+    assert "private-query" not in logged
 
 
 @pytest.mark.asyncio
@@ -95,6 +102,7 @@ async def test_mcp_http_fetch_url(page_url: str) -> None:
                     raise AssertionError(f"MCPサーバーが終了した: {''.join(startup)}")
         except TimeoutError as exc:
             raise AssertionError(f"MCPサーバーの起動完了を確認できない: {''.join(startup)}") from exc
+        assert port != 8000, "--portが無視され、既定のポートで待ち受けた"
 
         async with asyncio.timeout(30), contextlib.AsyncExitStack() as stack:
             read_stream, write_stream = await stack.enter_async_context(
@@ -102,8 +110,8 @@ async def test_mcp_http_fetch_url(page_url: str) -> None:
             )
             session = await stack.enter_async_context(mcp.ClientSession(read_stream, write_stream))
             await session.initialize()
-            result = await session.call_tool("fetch_url", {"url": page_url})
-        _assert_fetch_result(result)
+            result = await session.call_tool("fetch_url", {"url": page_url, "accept": "text/plain", "user_agent": "test-agent"})
+        _assert_fetch_result(result, "text/plain", "test-agent")
     finally:
         if process.returncode is None:
             with contextlib.suppress(ProcessLookupError):
@@ -132,24 +140,13 @@ async def test_mcp_fetch_url_description() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("arguments", "site_used"),
-    [({}, True), ({"accept": pytilpack.htmlrag.DEFAULT_ACCEPT}, True), ({"accept": "text/plain"}, False)],
-)
-async def test_mcp_fetch_url_site_conditions(
-    monkeypatch: pytest.MonkeyPatch, page_url: str, arguments: dict[str, str], site_used: bool
-) -> None:
-    calls: list[str] = []
-
-    def fetch(url: str, **kwargs) -> str:
-        del kwargs
-        calls.append(url)
-        return "専用の取得先の本文"
-
-    monkeypatch.setattr(htmlrag_sites, "fetch", fetch)
+async def test_mcp_fetch_url_certificate_verification(monkeypatch: pytest.MonkeyPatch, self_signed_url: str) -> None:
+    monkeypatch.setattr(pytilpack.functools.time, "sleep", lambda seconds: None)
     server = pytilpack.cli.mcp._create_server()  # pylint: disable=protected-access
-    result = await server.call_tool("fetch_url", {"url": page_url, **arguments})
-    assert isinstance(result, mcp.types.CallToolResult)
-    texts = [item.text for item in result.content if item.type == "text"]
-    assert any(("専用の取得先の本文" if site_used else "MCP fixture page") in text for text in texts)
-    assert calls == ([page_url] if site_used else [])
+    texts = []
+    for arguments in ({}, {"no_verify": True}):
+        result = await server.call_tool("fetch_url", {"url": self_signed_url, **arguments})
+        assert isinstance(result, mcp.types.CallToolResult)
+        texts.append("".join(item.text for item in result.content if item.type == "text"))
+    assert "ConnectError" in texts[0]
+    assert texts[1] == "self-signed page"

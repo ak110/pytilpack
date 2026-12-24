@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import types
 import typing
@@ -53,6 +54,27 @@ async def test_retry() -> None:
     with pytest.raises(RuntimeError):
         await f_async_err()
     assert call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_retry_async_wait_runs_other_tasks() -> None:
+    other_done = asyncio.Event()
+    attempts = 0
+
+    async def other() -> None:
+        other_done.set()
+
+    @pytilpack.functools.retry(1, initial_delay=0.001)
+    async def f() -> bool:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("test")
+        return other_done.is_set()
+
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(other())
+        assert await f()
 
 
 class _StatusCodeError(Exception):
@@ -215,9 +237,15 @@ async def test_retry_should_retry() -> None:
 
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 @pytest.mark.asyncio
-@pytest.mark.parametrize("retry_after,expected_waits", [(1, [1, 1, 1]), (2, [2, 2])])
+@pytest.mark.parametrize(
+    "retry_after,exponential_base,expected_waits", [(1, 1, [1, 1, 1]), (2, 1, [2, 2]), (None, 2, [1, 2, 4])]
+)
 async def test_retry_override_total_delay(
-    monkeypatch: pytest.MonkeyPatch, is_async: bool, retry_after: int, expected_waits: list[int]
+    monkeypatch: pytest.MonkeyPatch,
+    is_async: bool,
+    retry_after: int | None,
+    exponential_base: int,
+    expected_waits: list[int],
 ) -> None:
 
     waits: list[float] = []
@@ -234,7 +262,9 @@ async def test_retry_override_total_delay(
     monkeypatch.setattr(pytilpack.functools.asyncio, "sleep", async_sleep)
     response = requests.Response()
     response.status_code = 429
-    response.headers["Retry-After"] = str(retry_after)
+    if retry_after is not None:
+        response.headers["Retry-After"] = str(retry_after)
+    override = pytilpack.functools.Retry(max_retries=3, exponential_base=exponential_base, max_jitter=0)
     call_count = 0
 
     @pytilpack.functools.retry(max_retries=1, initial_delay=1, exponential_base=1)
@@ -253,9 +283,9 @@ async def test_retry_override_total_delay(
 
     with pytest.raises(requests.HTTPError):
         if is_async:
-            await f_async(retry=pytilpack.functools.Retry(max_retries=3))
+            await f_async(retry=override)
         else:
-            f_sync(retry=pytilpack.functools.Retry(max_retries=3))
+            f_sync(retry=override)
     assert call_count == len(expected_waits) + 1
     assert waits == expected_waits
 

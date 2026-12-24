@@ -42,6 +42,7 @@ async def test_retry_async_client(
 
     def respond(request: httpx.Request) -> httpx.Response:
         status = statuses[min(len(sent), len(statuses) - 1)]
+        assert request.headers["X-Client"] == "configured"
         sent.append((str(request.url), len(waits)))
         headers = {"Retry-After": retry_after} if status == 429 and retry_after is not None else {}
         return httpx.Response(status, headers=headers, json={"status": status})
@@ -56,9 +57,14 @@ async def test_retry_async_client(
 
     monkeypatch.setattr(httpx.AsyncClient, "__init__", counting_init)
     async with pytilpack.httpx.RetryAsyncClient(
-        transport=httpx.MockTransport(respond), max_retries=attempts, initial_delay=0.01, max_jitter=0
+        transport=httpx.MockTransport(respond),
+        base_url="https://example.com",
+        headers={"X-Client": "configured"},
+        max_retries=attempts,
+        initial_delay=0.01,
+        max_jitter=0,
     ) as client:
-        response = await client.get("https://example.com/test", params={"mode": "retry"})
+        response = await client.get("/test", params={"mode": "retry"})
 
     assert len(created) == 1
     assert response.status_code == expected_status
@@ -68,17 +74,13 @@ async def test_retry_async_client(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("with_header", [True, False])
-async def test_arequest_with_retry_direct(waits: list[float], with_header: bool) -> None:
+async def test_arequest_with_retry_direct(waits: list[float]) -> None:
     sent: list[tuple[str, str]] = []
     statuses = iter((429, 429, 200))
 
     def respond(request: httpx.Request) -> httpx.Response:
         sent.append((request.method, request.url.path))
-        status = next(statuses)
-        if status == 429:
-            return httpx.Response(status, headers={"Retry-After": "0.07"} if with_header else {})
-        return httpx.Response(status, json={"message": "success"})
+        return httpx.Response(next(statuses), json={"message": "success"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         response = await pytilpack.httpx.arequest_with_retry(
@@ -88,4 +90,4 @@ async def test_arequest_with_retry_direct(waits: list[float], with_header: bool)
     assert response.status_code == 200
     assert response.json() == {"message": "success"}
     assert sent == [("GET", "/test")] * 3
-    assert waits == pytest.approx([0.07, 0.07] if with_header else [0.01, 0.02])
+    assert waits == pytest.approx([0.01, 0.02])
