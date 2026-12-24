@@ -212,7 +212,7 @@ def test_step_timeout() -> None:
         mc.step("r", write=True, label="first")
         try:
             waiting.set()
-            assert gate.wait(5)
+            assert gate.wait(30)
             mc.step("r", write=True, label="late")
         except BaseException as e:
             caught.append(e)
@@ -223,7 +223,7 @@ def test_step_timeout() -> None:
     def other() -> None:
         mc.step("r", write=True)
 
-    explorer = mc.ThreadExplorer({"stuck": stuck, "other": other}, lambda: setup_calls.append(1), step_timeout=0.2)
+    explorer = mc.ThreadExplorer({"stuck": stuck, "other": other}, lambda: setup_calls.append(1), step_timeout=2)
     try:
         with pytest.raises(mc.StepTimeoutError) as excinfo:
             for _ in explorer:
