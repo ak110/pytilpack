@@ -407,6 +407,13 @@ async def test_service_worker_script() -> None:
         _make_app(service_worker_script="a", service_worker_script_file="b")
 
 
+def test_paths_must_be_absolute() -> None:
+    with pytest.raises(ValueError, match="exclude_paths"):
+        _make_app(exclude_paths=["callback"])
+    with pytest.raises(ValueError, match="allow_cross_site_paths"):
+        _make_app(allow_cross_site_paths=["callback"])
+
+
 @pytest.mark.asyncio
 async def test_secret_key_required() -> None:
     app, transport, calls = _make_app(secret=None)

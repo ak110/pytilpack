@@ -9,6 +9,7 @@ import pathlib
 import sys
 import threading
 import typing
+import urllib.parse
 
 import pytest
 import quart
@@ -267,7 +268,12 @@ self.addEventListener("push", () => {});
 """
 
 
-def _make_site(prefix: str = "", service_worker_script: str | None = None, exclude_paths: list[str] | None = None) -> _Site:
+def _make_site(
+    prefix: str = "",
+    service_worker_script: str | None = None,
+    exclude_paths: list[str] | None = None,
+    allow_cross_site_paths: list[str] | None = None,
+) -> _Site:
     app = quart.Quart(__name__)
     app.secret_key = "browser-test-secret-key-0123456789"
     app.config["QUART_AUTH_COOKIE_SECURE"] = False
@@ -383,7 +389,10 @@ def _make_site(prefix: str = "", service_worker_script: str | None = None, exclu
 
     raw_app = app.asgi_app
     transport = pytilpack.quart.EncryptedTransport(
-        app, exclude_paths=_EXCLUDE if exclude_paths is None else exclude_paths, service_worker_script=service_worker_script
+        app,
+        exclude_paths=_EXCLUDE if exclude_paths is None else exclude_paths,
+        service_worker_script=service_worker_script,
+        allow_cross_site_paths=allow_cross_site_paths or [],
     )
     app.asgi_app = transport  # type: ignore[method-assign]
     if prefix:
@@ -760,6 +769,181 @@ def _engine(request: pytest.FixtureRequest) -> str:
     if not _installed(request.param) and not _REQUIRED:
         pytest.skip(f"Playwrightの{request.param}が未導入のため省く（uv run playwright install {request.param} で導入する）")
     return request.param
+
+
+def _add_source_routes(site: _Site) -> None:
+    app = site.app
+
+    @app.route("/source")
+    async def source():
+        response = await quart.make_response("<p id='source'>source</p>")
+        response.set_cookie("lax", "1", samesite="Lax")
+        response.set_cookie("strict", "1", samesite="Strict")
+        return response
+
+    @app.route("/source/form")
+    async def source_form():
+        return "<form method='post' action='update'><button id='submit'>send</button></form><a id='go' href='update'>go</a>"
+
+    @app.route("/source/update", methods=["GET", "POST"])
+    @app.route("/callback/update", methods=["GET", "POST"], endpoint="callback_update")
+    async def source_update():
+        site.calls["update"] += 1
+        headers = quart.request.headers
+        site.received["update"] = (headers.get("Sec-Fetch-Site"), headers.get("Referer"), sorted(quart.request.cookies))
+        return "<p id='updated'>updated</p>"
+
+
+@contextlib.asynccontextmanager
+async def _foreign_site():
+    app = quart.Quart(__name__)
+
+    @app.route("/")
+    async def index():
+        args = quart.request.args
+        response = await quart.make_response(
+            f"<form method='{args['method']}' action='{args['action']}'><button id='submit'>send</button></form>"
+        )
+        if args["policy"]:
+            response.headers["Referrer-Policy"] = args["policy"]
+        return response
+
+    async with pytilpack.quart.run(app, host="127.0.0.1", port=0) as port:
+
+        def url(action: str, method: str = "post", policy: str = "") -> str:
+            return f"http://127.0.0.1:{port}/?" + urllib.parse.urlencode({"action": action, "method": method, "policy": policy})
+
+        yield url
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["", "/app"])
+async def test_cross_site_submission(engine: str, prefix: str) -> None:
+    site = _make_site(prefix, exclude_paths=_EXCLUDE_WITH_FAVICON, allow_cross_site_paths=["/callback"])
+    _add_source_routes(site)
+    async with _serve(site, prefix), _foreign_site() as foreign, _browser(engine=engine) as context:
+        page = await _open_established(context, site)
+        await page.goto(site.base_url + "/source")
+
+        for policy in ("", "no-referrer", "same-origin", "strict-origin"):
+            await page.goto(foreign(site.base_url + "/source/update", policy=policy))
+            async with page.expect_navigation() as navigation:
+                await page.click("#submit")
+            response = await navigation.value
+            assert response is not None and response.status == 403, policy
+            assert await page.locator("#updated").count() == 0
+            assert site.calls["update"] == 0, policy
+
+            await page.goto(foreign(site.base_url + "/callback/update", policy=policy))
+            await page.click("#submit")
+            await page.wait_for_selector("#updated")
+            assert site.received["update"][0] == "cross-site", policy
+            assert site.received["update"][2] == ["lax", "strict"]
+            site.calls["update"] = 0
+
+            await page.goto(foreign(site.base_url + "/source/update", method="get", policy=policy))
+            await page.click("#submit")
+            await page.wait_for_selector("#updated")
+            assert site.received["update"][0] == "cross-site", policy
+            site.calls["update"] = 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", ["", "no-referrer"])
+async def test_cross_site_first_access(engine: str, policy: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON, allow_cross_site_paths=["/callback"])
+    _add_source_routes(site)
+    async with _serve(site), _foreign_site() as foreign:
+        for path, method, blocked in (
+            ("/source/update", "post", True),
+            ("/callback/update", "post", False),
+            ("/source/update", "get", False),
+        ):
+            site.received.pop("update", None)
+            async with _browser(engine=engine, locale="en-US") as context:
+                cookies = [{"name": "lax", "value": "1", "url": site.base_url, "sameSite": "Lax"}]
+                await context.add_cookies(cookies)
+                page = await context.new_page()
+                await page.goto(foreign(site.base_url + path, method=method, policy=policy))
+                await page.click("#submit")
+                if blocked:
+                    await page.wait_for_function("document.title === 'This submission was not accepted'")
+                    assert "update" not in site.received
+                else:
+                    await page.wait_for_selector("#updated")
+                    assert site.received["update"][0] == "cross-site"
+
+
+@pytest.mark.asyncio
+async def test_cross_site_submission_after_error_page() -> None:
+    site = _make_site(allow_cross_site_paths=["/callback"])
+    _add_source_routes(site)
+    async with _serve(site), _foreign_site() as foreign, _browser() as context:
+        page = await _open_established(context, site)
+        await page.goto(foreign(site.base_url + "/callback/update"))
+        site.recorder.fault = "503"
+        await page.click("#submit")
+        await page.wait_for_selector("#pytilpack-transport-reload")
+        site.recorder.fault = None
+        await page.click("#pytilpack-transport-reload")
+        await page.wait_for_selector("#updated")
+        assert site.received["update"][0] == "cross-site"
+
+
+@pytest.mark.asyncio
+async def test_cross_site_submission_to_own_window(engine: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON, allow_cross_site_paths=["/callback"])
+    _add_source_routes(site)
+    async with _serve(site), _foreign_site() as foreign, _browser(engine=engine) as context:
+        page = await _open_established(context, site)
+        for policy in ("no-referrer", "strict-origin"):
+            for path, blocked in (("/source/update", True), ("/callback/update", False)):
+                await page.goto(foreign(site.base_url + path, policy=policy))
+                async with context.expect_page() as opened:
+                    await page.evaluate("(url) => void window.open(url, 'own')", site.base_url + "/source")
+                own = await opened.value
+                await own.wait_for_selector("#source")
+                await page.evaluate("document.querySelector('form').target = 'own'")
+                async with own.expect_navigation() as navigation:
+                    await page.click("#submit")
+                response = await navigation.value
+                assert response is not None and response.status == (403 if blocked else 200)
+                await own.close()
+            origin = foreign("").split("/?")[0] + "/"
+            assert site.received["update"][:2] == ("cross-site", None if policy == "no-referrer" else origin)
+        assert site.calls["update"] == 2
+
+
+@pytest.mark.asyncio
+async def test_same_origin_requests_are_marked(engine: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    _add_source_routes(site)
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await _open_established(context, site)
+        for selector in ("#submit", "#go"):
+            await page.goto(site.base_url + "/source/form")
+            await page.click(selector)
+            await page.wait_for_selector("#updated")
+            assert site.received.pop("update")[0] == "same-origin"
+        await page.evaluate("fetch('/source/update', {method: 'POST'}).then((r) => r.text())")
+        assert site.received.pop("update")[0] == "same-origin"
+        await page.goto(site.base_url + "/source/update")
+        assert site.received.pop("update")[0] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "locale,title", [("en-US", "This submission was not accepted"), ("ja-JP", "送信を受け付けませんでした")]
+)
+async def test_cross_site_submission_page(locale: str, title: str) -> None:
+    site = _make_site()
+    async with _serve(site), _foreign_site() as foreign, _browser(locale=locale) as context:
+        page = await _open_established(context, site)
+        await page.goto(foreign(site.base_url + "/form"))
+        async with page.expect_navigation():
+            await page.click("#submit")
+        assert await page.title() == title
+        assert site.calls["form_post"] == 0
 
 
 @pytest.mark.asyncio

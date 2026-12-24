@@ -155,6 +155,35 @@ Service WorkerはHttpOnlyのCookieを読み書きできないため、Cookieと`
 - 使えないもの: 受付パスを含まない狭い`Path`のCookie（上の既定のパスを含む）。
   ミドルウェアは応答にこれを見つけたら、Cookie名やパスを記録せずに警告する。
 
+### 別のサイトからの要求
+
+Service Workerは画面遷移の要求を自分のオリジンの要求として送り直すため、外側の要求には`SameSite=Lax`・`SameSite=Strict`のCookieも付く。
+`SameSite`の代わりに、Service Workerは別のサイトの画面から送信されたフォームなど、GET・HEAD以外の画面遷移をアプリへ渡さず、403の画面を表示する。
+ここでの別のサイトは、オリジンが異なる送信元を指す（同じドメインのサブドメインやポート違いも含む）。
+
+外部のログイン画面からのPOSTの戻り（OpenID Connectの`form_post`、SAMLなど）を受けるパスは、`allow_cross_site_paths`で通す。
+指定したパス（URLの前置きより後ろ）とその下のパスには`SameSite`のCookieが付いたまま届くため、アプリが`state`や署名などで要求を検証する。
+
+```python
+app.asgi_app = pytilpack.quart.EncryptedTransport(app, allow_cross_site_paths=["/auth/callback"])
+```
+
+アプリは要求の送信元を`Sec-Fetch-Site`で見分けられる。
+
+| 要求 | アプリへ渡す`Sec-Fetch-Site` |
+| --- | --- |
+| 同じオリジンの画面からの画面遷移、`fetch`、画像など | `same-origin` |
+| 別のオリジンの画面からの画面遷移 | `cross-site`（同じドメインのサブドメインからでも`same-site`にはしない） |
+| 送信元が分からないGET（アドレスバーからの表示、送信元を隠した別のサイトからの遷移など） | なし |
+
+別のサイトは送信元を隠して値をなしにできるため、値のないGETを安全とはみなせない。
+更新の処理はGETで行わず、POSTなどで受ける。
+
+`Referrer-Policy: no-referrer`の画面からの要求は、自分のサイトの画面からでも送信元を確かめられず、`cross-site`として扱う。
+このため、画面に`no-referrer`を指定しているアプリでは、自分のフォームの送信も403になる。
+フォームのある画面の指定を`strict-origin`などへ変えるか、送信先を`allow_cross_site_paths`へ加えてCSRFトークンなどで防ぐ。
+FirefoxでRefererの送信を止めている利用者の送信も、同じ理由で403になる。
+
 ## Referer
 
 Service Workerのスコープの外にある同じオリジンへの要求（ブラウザが自動で取得する`/favicon.ico`、前置きの外を指す画像やリンクなど）は、Service Workerを経由せずに平文で送られる。

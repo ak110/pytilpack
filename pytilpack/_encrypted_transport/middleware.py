@@ -124,6 +124,7 @@ class EncryptedTransportMiddleware:
         *,
         get_secret: collections.abc.Callable[[], str | bytes | None],
         exclude_paths: collections.abc.Iterable[str] = (),
+        allow_cross_site_paths: collections.abc.Iterable[str] = (),
         service_worker_script: str | None = None,
         service_worker_script_file: str | os.PathLike[str] | None = None,
         uninstall: bool = False,
@@ -135,9 +136,14 @@ class EncryptedTransportMiddleware:
         self.app = app
         self.get_secret = get_secret
         self.exclude_paths = tuple(exclude_paths)
-        for path in self.exclude_paths:
-            if not path.startswith("/"):
-                raise ValueError(f"exclude_pathsは/で始まるパスで指定する: {path!r}")
+        self.allow_cross_site_paths = tuple(allow_cross_site_paths)
+        for name, paths in (
+            ("exclude_paths", self.exclude_paths),
+            ("allow_cross_site_paths", self.allow_cross_site_paths),
+        ):
+            for path in paths:
+                if not path.startswith("/"):
+                    raise ValueError(f"{name}は/で始まるパスで指定する: {path!r}")
         self.service_worker_script = service_worker_script
         self.service_worker_script_file = (
             pathlib.Path(service_worker_script_file) if service_worker_script_file is not None else None
@@ -185,7 +191,12 @@ class EncryptedTransportMiddleware:
             return
         close = await self._drain(scope, receive)
         if _is_navigation(scope):
-            await self._send_text(send, 200, self._bootstrap_page(root), "text/html; charset=utf-8", close)
+            headers = close
+            if _is_cross_site(scope):
+                # pyfltr: allow-comment 起動用ページの読み直しは自分のオリジンからの要求になる。
+                # pyfltr: allow-comment 送信元を隠し、Service Workerが別サイトからの要求と判定できるようにする。
+                headers = [*close, (b"referrer-policy", b"no-referrer")]
+            await self._send_text(send, 200, self._bootstrap_page(root), "text/html; charset=utf-8", headers)
         else:
             await self._send_text(
                 send,
@@ -209,6 +220,7 @@ class EncryptedTransportMiddleware:
             "__PYTILPACK_TRANSPORT_BASE__": _js_string(root + TRANSPORT_PATH),
             "__PYTILPACK_TRANSPORT_SCOPE__": _js_string(root + "/"),
             "__PYTILPACK_TRANSPORT_EXCLUDE__": _js_string([root + path for path in self.exclude_paths]),
+            "__PYTILPACK_TRANSPORT_ALLOW_CROSS_SITE__": _js_string([root + path for path in self.allow_cross_site_paths]),
         }
         for name, value in replacements.items():
             script = script.replace(name, value)
@@ -434,6 +446,16 @@ def _is_navigation(scope: Scope) -> bool:
     if mode is not None:
         return mode == b"navigate"
     return scope["method"] == "GET" and b"text/html" in headers.get(b"accept", b"")
+
+
+def _is_cross_site(scope: Scope) -> bool:
+    headers = {name.lower(): value for name, value in scope["headers"]}
+    if headers.get(b"origin") == b"null":
+        return True
+    site = headers.get(b"sec-fetch-site")
+    if site is None:
+        return scope["method"] not in ("GET", "HEAD")
+    return site in (b"cross-site", b"same-site")
 
 
 def _inner_scope(scope: Scope, inner: bhttp.Request, root: str) -> Scope | None:

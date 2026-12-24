@@ -19,6 +19,7 @@ class EncryptedTransport(middleware.EncryptedTransportMiddleware):
         service_worker_script: str | None = None,
         service_worker_script_file: str | os.PathLike[str] | None = None,
         uninstall: bool = False,
+        allow_cross_site_paths: collections.abc.Iterable[str] = (),
     ) -> None:
         self.quartapp = quartapp
 
@@ -30,6 +31,7 @@ class EncryptedTransport(middleware.EncryptedTransportMiddleware):
             quartapp.asgi_app,
             get_secret=lambda: quartapp.secret_key,
             exclude_paths=exclude_paths,
+            allow_cross_site_paths=allow_cross_site_paths,
             service_worker_script=service_worker_script,
             service_worker_script_file=service_worker_script_file,
             uninstall=uninstall,

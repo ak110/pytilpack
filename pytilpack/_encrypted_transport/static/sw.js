@@ -4,6 +4,7 @@
   const BASE = __PYTILPACK_TRANSPORT_BASE__;
   const SCOPE = __PYTILPACK_TRANSPORT_SCOPE__;
   const EXCLUDE = __PYTILPACK_TRANSPORT_EXCLUDE__;
+  const ALLOW_CROSS_SITE = __PYTILPACK_TRANSPORT_ALLOW_CROSS_SITE__;
   const RESEND_MESSAGE = "pytilpack-transport-resend";
   const ABORT_MESSAGE = "pytilpack-transport-abort";
   const REFERRER_POLICY = "strict-origin";
@@ -566,15 +567,32 @@
   // pyfltr: allow-comment 利用者が押した再読み込みは繰り返しに数えないよう、押した時に記録を消す。
   const BOOTSTRAP_KEY = "pytilpack-transport-bootstrap";
 
-  function errorPage() {
-    const ja = (self.navigator.language || "").startsWith("ja");
+  const isJapanese = () => (self.navigator.language || "").startsWith("ja");
+
+  function htmlPage(status, title, message, extra, headers) {
+    const html = `<!doctype html><html lang="${isJapanese() ? "ja" : "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body><p>${message}</p>${extra}</body></html>`;
+    return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...headers } });
+  }
+
+  function crossSitePage() {
+    const ja = isJapanese();
+    const title = ja ? "送信を受け付けませんでした" : "This submission was not accepted";
+    const message = ja
+      ? "送信を受け付けませんでした。このサイトのページを開いて、操作をやり直してください。繰り返す場合は、サイトの管理者に連絡してください。"
+      : "Your submission was not accepted. Open a page on this site and try again. If this keeps happening, contact the site administrator.";
+    return htmlPage(403, title, message, "", {});
+  }
+
+  // pyfltr: allow-comment 再読み込みは自分の画面からの要求になるため、別サイトからの要求だった時は送信元を隠し、読み直した後もfetchSiteが別サイトと判定できるようにする。
+  function errorPage(site) {
+    const ja = isJapanese();
     const title = ja ? "ページを表示できません" : "This page cannot be displayed";
     const message = ja
       ? "サーバーと通信できませんでした。［再読み込み］を押すと、接続をやり直します。"
       : "Could not communicate with the server. Press Reload to connect again.";
     const label = ja ? "再読み込み" : "Reload";
     const scope = JSON.stringify(SCOPE).replace(/</g, "\\u003c");
-    const html = `<!doctype html><html lang="${ja ? "ja" : "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body><p>${message}</p><button id="pytilpack-transport-reload" type="button" style="font:inherit;min-height:44px">${label}</button><script>
+    const extra = `<button id="pytilpack-transport-reload" type="button" style="font:inherit;min-height:44px">${label}</button><script>
 document.getElementById("pytilpack-transport-reload").addEventListener("click", async () => {
   const registration = await navigator.serviceWorker.getRegistration(${scope});
   if (registration) await registration.unregister();
@@ -584,13 +602,42 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
   }
   location.reload();
 });
-</script></body></html>`;
-    return new Response(html, { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+</script>`;
+    return htmlPage(503, title, message, extra, site === "cross-site" ? { "referrer-policy": "no-referrer" } : {});
+  }
+
+  const isOwnUrl = (url) => new URL(url).origin === self.location.origin;
+
+  // pyfltr: allow-comment アプリの別サイト対策が働くよう、暗号化しない場合にブラウザが付けるSec-Fetch-Siteの代わりを求める。
+  // pyfltr: allow-comment Firefoxは画面遷移のOriginをService Workerへ渡さないため、Refererでも見分ける。
+  // pyfltr: allow-comment event.clientIdは送信元ではなく遷移する側の画面を指すことがあるため、送信元の判定に使わない。
+  function fetchSite(request) {
+    if (request.mode !== "navigate") return "same-origin";
+    const origin = request.headers.get("origin");
+    if (origin !== null) return origin === self.location.origin ? "same-origin" : "cross-site";
+    if (request.referrer) return isOwnUrl(request.referrer) ? "same-origin" : "cross-site";
+    // pyfltr: allow-comment アドレスバーからの表示は別サイトと断定できないため、値を渡さない。送信元が隠された要求は別サイトとして扱う。
+    const hidden = request.referrerPolicy === "no-referrer" || request.referrerPolicy === "same-origin";
+    return hidden || !isRead(request) ? "cross-site" : null;
+  }
+
+  function isBlocked(request, site) {
+    if (site !== "cross-site" || isRead(request)) return false;
+    const { pathname } = new URL(request.url);
+    return !ALLOW_CROSS_SITE.some((path) => pathMatches(path, pathname));
+  }
+
+  function innerHeaders(request, referrer, site) {
+    const headers = [...request.headers];
+    if (referrer) headers.push(["referer", referrer]);
+    if (site) headers.push(["sec-fetch-site", site]);
+    return headers;
   }
 
   async function originalReferrer(event) {
     const request = event.request;
     if (request.referrerPolicy !== REFERRER_POLICY || !request.referrer || !event.clientId) return request.referrer;
+    if (!isOwnUrl(request.referrer)) return request.referrer;
     const client = await self.clients.get(event.clientId);
     if (!client) return request.referrer;
     const url = new URL(client.url);
@@ -603,12 +650,17 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
   async function respond(event) {
     const request = event.request;
     try {
+      const site = fetchSite(request);
+      if (isBlocked(request, site)) {
+        console.warn("pytilpack transport: cross-site submission blocked (see allow_cross_site_paths)");
+        return crossSitePage();
+      }
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
       const referrer = await originalReferrer(event);
       const data = {
         method: request.method,
         url: request.url,
-        headers: referrer ? [...request.headers, ["referer", referrer]] : [...request.headers],
+        headers: innerHeaders(request, referrer, site),
         body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
         redirect: request.redirect,
         mode: request.mode,
@@ -622,7 +674,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
       return new Response(body, { status: response.status, headers: response.headers });
     } catch {
       console.warn("pytilpack transport: encrypted request failed");
-      return request.mode === "navigate" ? errorPage() : Response.error();
+      return request.mode === "navigate" ? errorPage(fetchSite(request)) : Response.error();
     }
   }
 
@@ -637,7 +689,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
       const data = {
         method: request.method,
         url: request.url,
-        headers: referrer ? [...request.headers, ["referer", referrer]] : [...request.headers],
+        headers: innerHeaders(request, referrer, fetchSite(request)),
         body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
         redirect: request.redirect,
         mode: request.mode,
