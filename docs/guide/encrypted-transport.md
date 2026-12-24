@@ -10,6 +10,7 @@ social:
 
 `EncryptedTransport`はQuartアプリのブラウザとサーバーの間のリクエストとレスポンスを、HTTPSとは別にアプリケーション層でも暗号化するASGIミドルウェアである。
 ブラウザ側はミドルウェアが配信するService Worker、サーバー側はミドルウェアが暗号化と復号を担うため、アプリのルーティング・テンプレート・fetch・フォームは変更しない。
+例外は`download`属性のあるリンクで、導入前に見直す（下の「ファイルのダウンロード」）。
 
 暗号化の形式はChunked Oblivious HTTP Messages（draft-ietf-ohai-chunked-ohttp-08）の要求と応答で、中身の要求と応答はBinary HTTP（RFC 9292）で直列化する。
 HPKEの組み合わせはDHKEM(P-256, HKDF-SHA256)、HKDF-SHA256、AES-128-GCMである。
@@ -37,6 +38,7 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app)
 - ミドルウェアは、URLの前置き（`APPLICATION_ROOT`、`ProxyFix`の前置き）の直下に受付パス`__transport`を置く。
   Service Workerのスクリプトと鍵の設定もその下で配信する（例: 前置きが無ければ`/__transport`、`/app`なら`/app/__transport`）。
 - 導入前に、アプリが使うCookieの`Path`が前置き（前置きが無ければ`/`）であることを確かめる（下の「Cookie」）。
+- 導入前に、暗号化の対象のパスを指す`download`属性のあるリンクを探し、サーバーが保存を指示する形へ変える（下の「ファイルのダウンロード」）。
 
 ### 対象外にするパス
 
@@ -56,6 +58,21 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app, exclude_paths=["/healthz"
 ```python
 app.asgi_app = pytilpack.quart.EncryptedTransport(app, exclude_paths=["/favicon.ico"])
 ```
+
+### ファイルのダウンロード
+
+暗号化の対象のパスのファイルを保存させるリンクには`download`属性を付けず、サーバーが応答に`Content-Disposition: attachment`を付ける。
+
+```python
+@app.route("/report")
+async def report():
+    return await quart.send_file("report.pdf", as_attachment=True)
+```
+
+暗号化の対象のパスを指す`download`属性のあるリンクは、ChromiumではService Workerを通らないため使えない。
+ミドルウェアはこの要求に403を返し、ダウンロードは失敗する。
+Service Workerを通すブラウザ（Firefoxで確かめている）では保存できるが、利用者のブラウザによって失敗するため使わない。
+`exclude_paths`のパスと、画面のJavaScriptが作った`blob:`のURLを指すリンクでは、`download`属性を使える。
 
 ### `ProxyFix`との順序
 
@@ -244,6 +261,7 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app, uninstall=True)
 - アプリが`Referrer-Policy`で同じオリジンへパスを送る指定をした場合は、Service Workerのスコープの外への要求の`Referer`に画面のパスとクエリが出る（上の「Referer」）。
 - 配信するHTML・JavaScript（起動用ページ、Service Worker）を通信の途中で書き換えられる場合は保護されない。
 - 再送（リプレイ）の防止は行わない。
+- 暗号化の対象のパスを指す`download`属性のあるリンクは使えない（上の「ファイルのダウンロード」）。
 - WebSocketは対象外で、ミドルウェアは変更せずに通す。
 - 暗号化した応答はブラウザのHTTPキャッシュに載らない。
   静的ファイルを対象外のパスにすれば通常のキャッシュが有効になるが、暗号化されなくなる。

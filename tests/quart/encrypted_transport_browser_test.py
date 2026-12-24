@@ -693,6 +693,54 @@ async def test_excluded_favicon_reaches_app_while_bootstrap_shown() -> None:
         assert site.calls["index"] == 0
 
 
+def _add_file_routes(site: _Site) -> None:
+    app = site.app
+
+    @app.route("/file")
+    async def file():
+        return quart.Response(b"MARK-FILE", headers={"Content-Disposition": "attachment; filename=file.txt"})
+
+    @app.route("/file/links")
+    async def file_links():
+        return "<a id='attribute' href='/file' download='file.txt'>a</a><a id='header' href='/file'>b</a>"
+
+
+@pytest.mark.asyncio
+async def test_download_links(engine: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    _add_file_routes(site)
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await _open_established(context, site)
+        await page.goto(site.base_url + "/file/links")
+        results = {}
+        for name in ("header", "attribute"):
+            async with page.expect_download() as downloading:
+                await page.click(f"#{name}")
+            download = await downloading.value
+            failure = await download.failure()
+            results[name] = None if failure else pathlib.Path(await download.path()).read_bytes()
+        # pyfltr: allow-comment Firefoxはdownload属性のあるリンクの要求もService Workerへ渡すため、保存できる。
+        assert results == {"header": b"MARK-FILE", "attribute": None if engine == "chromium" else b"MARK-FILE"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["blank", "iframe"])
+async def test_first_access_in_new_tab_and_iframe(engine: str, target: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await context.new_page()
+        await page.goto(site.base_url + "/health")
+        if target == "blank":
+            await page.evaluate('document.body.innerHTML = \'<a id="go" href="/" target="_blank">go</a>\'')
+            async with context.expect_page() as opened:
+                await page.click("#go")
+            await (await opened.value).wait_for_selector("#title")
+        else:
+            await page.evaluate("document.body.innerHTML = '<iframe src=\"/\"></iframe>'")
+            await page.frame_locator("iframe").locator("#title").wait_for()
+        assert any(e.method == "GET" and e.path == "/" and e.status == 200 for e in site.recorder.exchanges)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", ["404", "503", "truncate"])
 @pytest.mark.parametrize("locale", ["en-US", "ja-JP"])

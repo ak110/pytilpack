@@ -70,6 +70,7 @@ _INNER_IGNORED_HEADERS = frozenset(
     {b"cookie", b"host", b"content-length", b"transfer-encoding", b"accept-encoding", b"connection", b"keep-alive"}
 )
 _RESPONSE_HOP_HEADERS = frozenset({b"content-length", b"transfer-encoding", b"connection", b"keep-alive"})
+_NAVIGATION_DESTINATIONS = frozenset({b"document", b"embed", b"frame", b"iframe", b"object"})
 
 
 class _KeyPair(typing.NamedTuple):
@@ -442,6 +443,10 @@ def _close_headers(scope: Scope) -> list[tuple[bytes, bytes]]:
 
 def _is_navigation(scope: Scope) -> bool:
     headers = {name.lower(): value for name, value in scope["headers"]}
+    # pyfltr: allow-comment Chromiumはdownload属性のあるリンクの要求をService Workerへ渡さず、navigateとemptyの組で送る。
+    # pyfltr: allow-comment 起動用ページを返すと、案内のHTMLが目的のファイルとして保存される。
+    if headers.get(b"sec-fetch-dest", b"document") not in _NAVIGATION_DESTINATIONS:
+        return False
     mode = headers.get(b"sec-fetch-mode")
     if mode is not None:
         return mode == b"navigate"
