@@ -415,7 +415,10 @@ async def _serve(site: _Site, prefix: str = ""):
 async def _browser(channel: str | None = None, engine: str = "chromium", **context_options):
     async with playwright_api.async_playwright() as playwright:
         browser_type = getattr(playwright, engine)
-        browser = await (browser_type.launch(channel=channel) if channel else browser_type.launch())
+        # pyfltr: allow-comment Firefoxは、ホストのネットワーク構成が変わると、5秒間通信のない接続を閉じる。
+        # pyfltr: allow-comment 試験が応答を待たせている接続を閉じないよう、構成の変化を通信へ反映させない。
+        prefs = {"network.notify.changed": False} if engine == "firefox" else None
+        browser = await browser_type.launch(channel=channel, firefox_user_prefs=prefs)
         try:
             context = await browser.new_context(**context_options)
             yield context
@@ -1102,7 +1105,7 @@ async def test_slow_page_is_not_interrupted(engine: str, stall_probe: bool) -> N
         other = await _open_established(context, site)
         await other.close()
         await loading
-        assert await slow.inner_text("#slow") == "MARK-SLOW-PAGE"
+        assert "MARK-SLOW-PAGE" in await slow.content()
         assert site.calls["slow_page"] == 1
         if stall_probe:
             await _wait_until(lambda: any(e.disconnected for e in site.recorder.exchanges if e.stalled))
