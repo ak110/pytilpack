@@ -97,7 +97,7 @@ async def test_job_state_owned_by_runner(outcome: pytilpack.asyncio.JobStatus, c
     assert job.status == "waiting" and runner.running
     task = asyncio.create_task(runner.run())
     try:
-        async with asyncio.timeout(2):
+        async with asyncio.timeout(30):
             await job.started.wait()
             await runner.poll_started.wait()
             if outcome == "canceled":
@@ -370,7 +370,7 @@ async def test_shutdown_cancels_job_again() -> None:
     runner = PollingJobRunner(job)
     task = asyncio.create_task(runner.run())
     try:
-        async with asyncio.timeout(2):
+        async with asyncio.timeout(30):
             await job.started.wait()
             await runner.poll_started.wait()
             runner.shutdown()

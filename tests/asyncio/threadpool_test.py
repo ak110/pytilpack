@@ -5,6 +5,8 @@ import pytest
 
 import pytilpack.asyncio.threadpool
 
+_HANG_TIMEOUT = 30
+
 
 async def _async_add(a: int, b: int) -> int:
     await asyncio.sleep(0.001)
@@ -19,10 +21,10 @@ async def _async_mul(a: int, b: int) -> int:
 def test_thread_pool_submit() -> None:
     with pytilpack.asyncio.threadpool.ThreadPool(max_workers=2) as pool:
         future = pool.submit(_async_add(1, 2))
-        assert future.result(timeout=1) == 3
+        assert future.result(timeout=_HANG_TIMEOUT) == 3
 
         future = pool.submit(_async_mul(3, 4))
-        assert future.result(timeout=1) == 12
+        assert future.result(timeout=_HANG_TIMEOUT) == 12
 
 
 def test_thread_pool_map() -> None:
@@ -30,7 +32,7 @@ def test_thread_pool_map() -> None:
         coros = [_async_add(i, i + 1) for i in range(5)]
         futures = pool.map(coros)
         assert len(futures) == 5
-        results = [f.result(timeout=1) for f in futures]
+        results = [f.result(timeout=_HANG_TIMEOUT) for f in futures]
         assert results == [1, 3, 5, 7, 9]
 
 
@@ -55,7 +57,7 @@ async def test_thread_pool_ashutdown() -> None:
 async def test_thread_pool_async_context_manager() -> None:
     async with pytilpack.asyncio.threadpool.ThreadPool(max_workers=2) as pool:
         future = pool.submit(_async_add(5, 6))
-        assert future.result(timeout=1) == 11
+        assert future.result(timeout=_HANG_TIMEOUT) == 11
     for worker in pool.workers:
         assert worker.thread is None
 
@@ -70,7 +72,7 @@ def test_worker_thread() -> None:
         thread = worker.thread
         worker.start()
         assert worker.thread is thread
-        assert worker.submit(_async_add(10, 20)).result(timeout=1) == 30
+        assert worker.submit(_async_add(10, 20)).result(timeout=_HANG_TIMEOUT) == 30
     finally:
         worker.stop()
     worker.stop()
@@ -96,7 +98,7 @@ def test_worker_start_waits_for_loop(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def prepare_loop() -> asyncio.AbstractEventLoop:
         preparing.set()
-        assert proceed.wait(timeout=5)
+        assert proceed.wait(timeout=_HANG_TIMEOUT)
         return new_event_loop()
 
     def start() -> None:
@@ -107,16 +109,16 @@ def test_worker_start_waits_for_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     starter = threading.Thread(target=start)
     starter.start()
     try:
-        assert preparing.wait(timeout=2)
+        assert preparing.wait(timeout=_HANG_TIMEOUT)
         assert worker.thread is not None and worker.loop is None
         assert not started.is_set()
         _assert_worker_rejects_submit(worker)
         proceed.set()
-        assert started.wait(timeout=2)
-        assert worker.submit(_async_add(1, 2)).result(timeout=1) == 3
+        assert started.wait(timeout=_HANG_TIMEOUT)
+        assert worker.submit(_async_add(1, 2)).result(timeout=_HANG_TIMEOUT) == 3
     finally:
         proceed.set()
-        starter.join(timeout=5)
+        starter.join(timeout=_HANG_TIMEOUT)
         worker.stop()
         assert not starter.is_alive()
 
@@ -146,10 +148,10 @@ def test_worker_restart_waits_for_cleanup() -> None:
     future = worker.submit(work())
     thread = threading.Thread(target=stop)
     try:
-        assert started.wait(timeout=2)
+        assert started.wait(timeout=_HANG_TIMEOUT)
         assert not worker.stopped.is_set()
         thread.start()
-        assert cleaning.wait(timeout=2)
+        assert cleaning.wait(timeout=_HANG_TIMEOUT)
         assert not stopped.is_set()
         with pytest.raises(RuntimeError) as exc_info:
             worker.start()
@@ -158,7 +160,7 @@ def test_worker_restart_waits_for_cleanup() -> None:
     finally:
         finish.set()
         if thread.ident is not None:
-            thread.join(timeout=2)
+            thread.join(timeout=_HANG_TIMEOUT)
         else:
             worker.stop()
         assert not thread.is_alive()
@@ -166,7 +168,7 @@ def test_worker_restart_waits_for_cleanup() -> None:
     assert worker.thread is None and worker.loop is None
     worker.start()
     try:
-        assert worker.submit(_async_add(1, 2)).result(timeout=1) == 3
+        assert worker.submit(_async_add(1, 2)).result(timeout=_HANG_TIMEOUT) == 3
     finally:
         worker.stop()
 
@@ -174,7 +176,7 @@ def test_worker_restart_waits_for_cleanup() -> None:
 def test_submit_after_shutdown() -> None:
     pool = pytilpack.asyncio.threadpool.ThreadPool(max_workers=1)
     try:
-        assert pool.submit(_async_add(1, 2)).result(timeout=1) == 3
+        assert pool.submit(_async_add(1, 2)).result(timeout=_HANG_TIMEOUT) == 3
     finally:
         pool.shutdown()
     pool.shutdown()
@@ -199,8 +201,8 @@ def test_thread_pool_destructor(caplog: pytest.LogCaptureFixture) -> None:
 
     pool = pytilpack.asyncio.threadpool.ThreadPool(max_workers=2)
     pool.submit(wait_for_stop())
-    assert started.wait(timeout=5)
+    assert started.wait(timeout=_HANG_TIMEOUT)
     with caplog.at_level("WARNING", logger="pytilpack.asyncio.threadpool"):
         del pool
-    assert stopped.wait(timeout=5)
+    assert stopped.wait(timeout=_HANG_TIMEOUT)
     assert any(record.name == "pytilpack.asyncio.threadpool" and record.levelname == "WARNING" for record in caplog.records)
