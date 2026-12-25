@@ -338,9 +338,36 @@ def truncate_values(
 REDACTED = "[REDACTED]"
 
 _REDACT_HEADER_PATTERN = re.compile(r"(?i)\b((?:proxy-)?authorization)([ \t]*[:=][ \t]*)\S[^\r\n]*")
+_REDACT_NAME = r"(?:(?:proxy-)?authorization|[\w-]*?(?:api[ _-]?key|token|secret|password)[\w-]*)"
+_REDACT_SPACE = r"(?:\s|\\[nrt])*"
+# pyfltr: allow-comment `\\"`で始まる形は、JSONの文字列の中のJSONに現れる。
+# pyfltr: allow-comment 閉じる引用符がない文字列は、行末までを値とする。
+_REDACT_STRING = "(?:{})".format(
+    "|".join(
+        pattern.replace("Q", quote)
+        for quote in ('"', "'")
+        for pattern in (
+            r"Q(?:\\.|[^Q\\\r\n])*(?:Q|\\?(?=[\r\n]|\Z))",
+            r"\\Q(?:\\\\(?:\\\\|\\Q|[^Q\\\r\n])|\\[^Q\\\r\n]|[^Q\\\r\n])*(?:\\Q|\\*(?=[Q\r\n]|\Z))",
+        )
+    )
+)
+_REDACT_QUOTED_KEY_PATTERN = re.compile(
+    rf"""(?i)(?P<head>(?P<key>\\?["']){_REDACT_NAME}(?P=key)[ \t]*[:=][ \t]*(?P<open>[\[(]{_REDACT_SPACE})?b?)"""
+    rf"""(?=(?P<quote>\\?["'])){_REDACT_STRING}(?(open)(?:{_REDACT_SPACE},{_REDACT_SPACE}b?{_REDACT_STRING})*)"""
+)
+_REDACT_PAIR_PATTERN = re.compile(
+    rf"""(?i)(?P<head>(?:\(|(?:[\[(]|\],){_REDACT_SPACE}\[){_REDACT_SPACE}"""
+    rf"""b?(?P<key>\\?["']){_REDACT_NAME}(?P=key){_REDACT_SPACE},{_REDACT_SPACE}b?)"""
+    rf"""(?=(?P<quote>\\?["'])){_REDACT_STRING}(?={_REDACT_SPACE}(?:[\])]|\Z)|[\r\n])"""
+)
+_REDACT_QUOTED_HEADER_BARE_PATTERN = re.compile(
+    r"""(?i)((["'])(?:proxy-)?authorization\2[ \t]*[:=][ \t]*)(?!(?:null|none)\b|b["'])[^\s"'\\,{}()\[\]][^,}\])\r\n]*"""
+)
 _REDACT_NAMED_PATTERN = re.compile(
     r"""(?i)(["']?)(\b[\w-]*?(?:api[ _-]?key|token|secret|password)[\w-]*)\1([ \t]*[:=][ \t]*)"""
-    r"""("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[REDACTED\][^\s,;&"')}\]]*|[^\s,;&"')}\]]+)"""
+    rf"""(?!\[{_REDACT_SPACE}b?\\?["'])"""
+    r"""(b?"(?:\\.|[^"\\\r\n])*"|b?'(?:\\.|[^'\\\r\n])*'|\[REDACTED\][^\s,;&"')}\]]*|[^\s,;&"')}\]]+)"""
 )
 _REDACT_KEYLIKE_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")
 
@@ -349,11 +376,14 @@ def redact_secrets(text: str) -> str:
     if not text:
         return text
     text = _REDACT_HEADER_PATTERN.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
+    for pattern in (_REDACT_QUOTED_KEY_PATTERN, _REDACT_PAIR_PATTERN):
+        text = pattern.sub(rf"\g<head>\g<quote>{REDACTED}\g<quote>", text)
+    text = _REDACT_QUOTED_HEADER_BARE_PATTERN.sub(rf"\g<1>{REDACTED}", text)
     text = _REDACT_NAMED_PATTERN.sub(_redact_named_value, text)
     return _REDACT_KEYLIKE_PATTERN.sub(REDACTED, text)
 
 
 def _redact_named_value(match: re.Match[str]) -> str:
     quote, key, separator, value = match.groups()
-    value = f"{value[0]}{REDACTED}{value[0]}" if value[:1] in ("'", '"') else REDACTED
+    value = f"{value[: value.index(value[-1]) + 1]}{REDACTED}{value[-1]}" if value[-1] in ("'", '"') else REDACTED
     return f"{quote}{key}{quote}{separator}{value}"

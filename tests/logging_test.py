@@ -530,10 +530,82 @@ def test_redact_secrets_multiline() -> None:
         ("(password=abc) code=E42", "(password=[REDACTED]) code=E42"),
         ("[token=abc] code=E42", "[token=[REDACTED]] code=E42"),
         ("{secret=abc} code=E42", "{secret=[REDACTED]} code=E42"),
+        ('{"Authorization": "Bearer abcdefgh12345678"}', '{"Authorization": "[REDACTED]"}'),
+        (
+            '{"Authorization": "Basic dXNlcjpwYXNz", "Accept": "text/plain"}',
+            '{"Authorization": "[REDACTED]", "Accept": "text/plain"}',
+        ),
+        (
+            "{'proxy-authorization': 'Basic dXNlcjpwYXNz', 'Accept': 'text/plain'}",
+            "{'proxy-authorization': '[REDACTED]', 'Accept': 'text/plain'}",
+        ),
+        ('{"Authorization": "Bearer a\\"b c", "Accept": "*/*"}', '{"Authorization": "[REDACTED]", "Accept": "*/*"}'),
+        ('{"Authorization": Bearer abc, "Accept": "*/*"}\nnext', '{"Authorization": [REDACTED], "Accept": "*/*"}\nnext'),
+        ('{"Authorization": "[REDACTED]abc"}', '{"Authorization": "[REDACTED]"}'),
+        ('{"Authorization": "Bearer abc', '{"Authorization": "[REDACTED]"'),
+        ("{'Authorization': None, 'Accept': 'x'}", "{'Authorization': None, 'Accept': 'x'}"),
+        ("{'Authorization': b'Bearer abc', 'Accept': b'x'}", "{'Authorization': b'[REDACTED]', 'Accept': b'x'}"),
+        ("[('Authorization', 'Bearer abc'), ('Accept', 'x')]", "[('Authorization', '[REDACTED]'), ('Accept', 'x')]"),
+        ("[(b'authorization', b'Bearer abc')]", "[(b'authorization', b'[REDACTED]')]"),
+        ('["authorization", "accept", "cookie"]', '["authorization", "accept", "cookie"]'),
+        ('{"allow_headers": ["Authorization", "Content-Type"]}', '{"allow_headers": ["Authorization", "Content-Type"]}'),
+        ('{"required": ["password", "email"]}', '{"required": ["password", "email"]}'),
+        ("token=b'abc' code=E42", "token=b'[REDACTED]' code=E42"),
     ],
 )
 def test_redact_secrets(text: str, expected: str) -> None:
     assert pytilpack.logging.redact_secrets(text) == expected
+
+
+@pytest.mark.parametrize("depth", [0, 1])
+@pytest.mark.parametrize("indent", [None, 2])
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("Bearer abcdefgh12345678", "[REDACTED]"),
+        ('a"b\\', "[REDACTED]"),
+        ("あ\n'", "[REDACTED]"),
+        ("", "[REDACTED]"),
+        (["Bearer abc", 'd"e'], ["[REDACTED]"]),
+        (None, None),
+    ],
+)
+def test_redact_secrets_json_headers(value: typing.Any, expected: typing.Any, indent: int | None, depth: int) -> None:
+    data = {"Authorization": value, "Proxy-Authorization": value, "Accept": ["text/plain"], "status": 401}
+    text = json.dumps(data, indent=indent)
+    if depth:
+        text = json.dumps({"body": text, "status": 401})
+
+    actual = json.loads(pytilpack.logging.redact_secrets(text))
+
+    if depth:
+        assert actual["status"] == 401
+        actual = json.loads(actual["body"])
+    assert actual == data | {"Authorization": expected, "Proxy-Authorization": expected}
+
+
+@pytest.mark.parametrize("depth", [0, 1])
+@pytest.mark.parametrize("indent", [None, 2])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_redact_secrets_json_header_pairs(reverse: bool, indent: int | None, depth: int) -> None:
+    pairs = [["Authorization", "Bearer abc"], ["Accept", "x"], ["X-Api-Key", "k"]]
+    expected = [["Authorization", "[REDACTED]"], ["Accept", "x"], ["X-Api-Key", "[REDACTED]"]]
+    if reverse:
+        pairs.reverse()
+        expected.reverse()
+    text = json.dumps(pairs, indent=indent)
+    if depth:
+        text = json.dumps({"body": text})
+
+    actual = json.loads(pytilpack.logging.redact_secrets(text))
+
+    assert (json.loads(actual["body"]) if depth else actual) == expected
+
+
+def test_redact_secrets_nested_json_api_key() -> None:
+    text = json.dumps({"body": json.dumps({"api_key": "abc", "tokens": ["d", "e"], "code": "E42"})})
+    actual = json.loads(json.loads(pytilpack.logging.redact_secrets(text))["body"])
+    assert actual == {"api_key": "[REDACTED]", "tokens": ["[REDACTED]"], "code": "E42"}
 
 
 @pytest.mark.parametrize(
@@ -541,6 +613,11 @@ def test_redact_secrets(text: str, expected: str) -> None:
     [
         "Authorization: Bearer abc\npassword='p w' api_key=k " + "z" * 40,
         '"token": "t", Proxy-Authorization = Basic xyz',
+        '{"Authorization": "Bearer abc", "Accept": "text/plain"}',
+        "{'Proxy-Authorization': 'Basic xyz', 'api_key': 'k'}",
+        "{'Authorization': [b'Basic xyz'], 'api_key': b'k', 'tokens': ['a', 'b']}",
+        "[('Authorization', 'Basic xyz'), (b'x-api-key', b'k')]",
+        json.dumps({"body": json.dumps({"Authorization": ["Basic xyz"], "api_key": "k"})}),
     ],
 )
 def test_redact_secrets_idempotent(text: str) -> None:
