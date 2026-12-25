@@ -7,6 +7,7 @@
   const ALLOW_CROSS_SITE = __PYTILPACK_TRANSPORT_ALLOW_CROSS_SITE__;
   const RESEND_MESSAGE = "pytilpack-transport-resend";
   const ABORT_MESSAGE = "pytilpack-transport-abort";
+  const SEND_MESSAGE = "pytilpack-transport-send";
   const REFERRER_POLICY = "strict-origin";
   const KEM_P256 = 0x0010;
   const KDF_HKDF_SHA256 = 0x0001;
@@ -704,6 +705,26 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
   }
 
   self.pytilpackTransport = Object.freeze({ fetch: transportFetch });
+
+  // pyfltr: allow-comment 画面を離れる時のsendBeaconは、fetchイベントに届く前に消えることがあるため、画面からメッセージで受けて送る。
+  self.addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || data.type !== SEND_MESSAGE) return;
+    event.waitUntil(
+      (async () => {
+        try {
+          const response = await transportFetch(data.url, {
+            method: "POST",
+            headers: { "content-type": data.contentType },
+            body: data.body,
+          });
+          await response.arrayBuffer();
+        } catch {
+          console.warn("pytilpack transport: request sent by message failed");
+        }
+      })(),
+    );
+  });
 
   self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
   self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));

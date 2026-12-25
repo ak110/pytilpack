@@ -10,7 +10,10 @@ social:
 
 `EncryptedTransport`はQuartアプリのブラウザとサーバーの間のリクエストとレスポンスを、HTTPSとは別にアプリケーション層でも暗号化するASGIミドルウェアである。
 ブラウザ側はミドルウェアが配信するService Worker、サーバー側はミドルウェアが暗号化と復号を担うため、アプリのルーティング・テンプレート・fetch・フォームは変更しない。
-例外は`download`属性のあるリンクで、導入前に見直す（下の「ファイルのダウンロード」）。
+例外は次の2つで、導入前に見直す。
+
+- `download`属性のあるリンク（下の「ファイルのダウンロード」）
+- 画面を離れる時の`navigator.sendBeacon`（下の「画面を離れる時の送信」）
 
 暗号化の形式はChunked Oblivious HTTP Messages（draft-ietf-ohai-chunked-ohttp-08）の要求と応答で、中身の要求と応答はBinary HTTP（RFC 9292）で直列化する。
 HPKEの組み合わせはDHKEM(P-256, HKDF-SHA256)、HKDF-SHA256、AES-128-GCMである。
@@ -39,6 +42,7 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app)
   Service Workerのスクリプトと鍵の設定もその下で配信する（例: 前置きが無ければ`/__transport`、`/app`なら`/app/__transport`）。
 - 導入前に、アプリが使うCookieの`Path`が前置き（前置きが無ければ`/`）であることを確かめる（下の「Cookie」）。
 - 導入前に、暗号化の対象のパスを指す`download`属性のあるリンクを探し、サーバーが保存を指示する形へ変える（下の「ファイルのダウンロード」）。
+- 導入前に、画面を離れる時に`navigator.sendBeacon`で送る処理を探し、Service Workerへ渡す形へ変える（下の「画面を離れる時の送信」）。
 
 ### 対象外にするパス
 
@@ -73,6 +77,48 @@ async def report():
 ミドルウェアはこの要求に403を返し、ダウンロードは失敗する。
 Service Workerを通すブラウザ（Firefoxで確かめている）では保存できるが、利用者のブラウザによって失敗するため使わない。
 `exclude_paths`のパスと、画面のJavaScriptが作った`blob:`のURLを指すリンクでは、`download`属性を使える。
+
+### 画面を離れる時の送信
+
+画面を離れる時に計測や下書きなどを送る処理は、`navigator.sendBeacon`の代わりに、ミドルウェアのService Workerへ`postMessage`で渡す。
+Chromiumでは、離れる時の`sendBeacon`が`true`を返しても、要求がService Workerに届く前に消えることがある。
+`postMessage`で渡した送信は、画面が閉じた後もService Workerが暗号化して送る。
+
+```javascript
+function sendOnLeave(url, body, contentType) {
+  const target = new URL(url, document.baseURI).href;
+  const worker = navigator.serviceWorker?.controller;
+  if (worker && new URL(worker.scriptURL).pathname.endsWith("/__transport/sw.js")) {
+    worker.postMessage({ type: "pytilpack-transport-send", url: target, body, contentType });
+  } else {
+    navigator.sendBeacon(target, new Blob([body], { type: contentType }));
+  }
+}
+```
+
+次のように、画面が隠れる時に呼ぶ。
+
+```javascript
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    sendOnLeave("/api/draft", JSON.stringify({ text: document.querySelector("#draft").value }), "application/json");
+  }
+});
+```
+
+- 画面を制御しているService Workerがミドルウェアのもの（スクリプトのパスが`/__transport/sw.js`で終わる）でなければ、`sendBeacon`へ戻す。
+  ミドルウェアを使わない環境や撤去した後も、同じコードで送れる。
+- メッセージの項目は次の4つで、すべて指定する。
+    - `type`: `"pytilpack-transport-send"`（固定）。
+    - `url`: 自分のサーバーの送信先の絶対URL。
+    - `body`: 本文（文字列か`ArrayBuffer`）。
+    - `contentType`: 本文の`Content-Type`。
+- 相対URLはService Workerのスクリプトを基準に解決されるため、上の例のように画面のURLを基準に絶対URLを組み立てる。
+- 要求はPOSTで送る。Cookieは`sendBeacon`と同じく付くが、`Referer`は付かない。
+- 結果は画面へ返さず、通信に失敗しても再送しない。
+- `exclude_paths`のパス、スコープ（URLの前置き）の外、他のオリジンへの送信は暗号化しない。
+  URLの前置きのあるアプリでは、前置きを含むURL（前置きが`/app`なら`/app/api/draft`）を渡す。
+- この送り方に対応していないバージョンのpytilpackから更新した直後は、最初に開いた画面でService Workerの更新が終わるまで、渡した送信が捨てられる。
 
 ### `ProxyFix`との順序
 

@@ -6,6 +6,7 @@ import datetime as dt
 import logging
 import os
 import pathlib
+import re
 import sys
 import threading
 import typing
@@ -1275,6 +1276,72 @@ async def test_push_after_replacing_existing_registration() -> None:
         assert [r["registrationId"] for r in after] == [before[0]["registrationId"]]
         await _deliver_push(context, page, site.base_url, "replaced")
         await _dispatch_notificationclick(page)
+
+
+def _add_leave_routes(site: _Site) -> None:
+    guide = (pathlib.Path(__file__).parents[2] / "docs/guide/encrypted-transport.md").read_text(encoding="utf-8")
+    snippet = re.search(r"```javascript\n(function sendOnLeave\(.*?)```", guide, re.DOTALL)
+    assert snippet is not None
+
+    @site.app.route("/leave")
+    async def leave():
+        return f"""<h1 id='title'>leave</h1><script>{snippet.group(1)}
+            addEventListener("pagehide", () => sendOnLeave("api/draft", "MARK-LEAVE-BODY", "text/x-leave"));</script>"""
+
+    @site.app.route("/api/draft", methods=["POST"])
+    async def draft():
+        site.received["draft"] = (await quart.request.get_data(as_text=True), quart.request.content_type)
+        site.calls["draft"] += 1
+        return ""
+
+
+# pyfltr: allow-comment Chromiumで離れる時に起きる、trueを返した要求が消える状態を毎回起こす。
+_DROP_BEACON = "navigator.sendBeacon = () => true;"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("prefix", "leave"), [("", "close"), ("/app", "navigate")])
+async def test_send_on_leave(engine: str, prefix: str, leave: str) -> None:
+    site = _make_site(prefix=prefix, exclude_paths=_EXCLUDE_WITH_FAVICON)
+    _add_leave_routes(site)
+    async with _serve(site, prefix), _browser(engine=engine) as context:
+        await context.add_init_script(_DROP_BEACON)
+        page = await _open_established(context, site, "/leave")
+        if leave == "close":
+            await context.new_page()
+            await page.close(run_before_unload=True)
+        else:
+            await page.goto(site.base_url + "/")
+        await _wait_until(lambda: site.calls["draft"] > 0)
+        assert site.received["draft"] == ("MARK-LEAVE-BODY", "text/x-leave")
+        assert site.calls["draft"] == 1
+        site.recorder.assert_hidden("MARK-LEAVE-BODY", "text/x-leave", "/api/draft")
+
+
+@pytest.mark.asyncio
+async def test_send_on_leave_without_middleware(engine: str) -> None:
+    site = _make_site()
+    _add_leave_routes(site)
+    site.use_middleware(False)
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await context.new_page()
+        await page.goto(site.base_url + "/leave")
+        await page.goto(site.base_url + "/")
+        await _wait_until(lambda: site.calls["draft"] > 0)
+        assert site.received["draft"] == ("MARK-LEAVE-BODY", "text/x-leave")
+
+
+@pytest.mark.asyncio
+async def test_send_on_leave_during_uninstall(engine: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    _add_leave_routes(site)
+    async with _serve(site), _browser(engine=engine) as context:
+        await context.add_init_script(_DROP_BEACON)
+        page = await _open_established(context, site, "/leave")
+        site.transport.uninstall = True
+        await page.evaluate("navigator.serviceWorker.getRegistration().then((r) => { r.update(); })")
+        await _wait_until(lambda: site.calls["draft"] > 0)
+        assert site.received["draft"] == ("MARK-LEAVE-BODY", "text/x-leave")
 
 
 async def _wait_worker_activated(page) -> None:
