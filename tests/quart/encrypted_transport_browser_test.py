@@ -264,7 +264,10 @@ const transportActions = {
       return add.call(this, value);
     };
     const count = await transportActions.count();
-    const completed = [...listeners.values()].map((active) => active.size);
+    const remaining = () => [...listeners.values()].map((active) => active.size);
+    const deadline = Date.now() + 5000;
+    while (remaining().some(Boolean) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+    const completed = remaining();
     const controller = new AbortController();
     const generateKey = SubtleCrypto.prototype.generateKey;
     SubtleCrypto.prototype.generateKey = function (...args) {
