@@ -81,7 +81,6 @@ class _Recorder:
         while not self.resume and not disconnect.done():
             await asyncio.sleep(0.02)
         if disconnect.done():
-            exchange.disconnected = True
             return None
         disconnect.cancel()
         return messages
@@ -103,6 +102,8 @@ class _Recorder:
 
         async def recording_receive():
             message = await receive()
+            if message["type"] == "http.disconnect":
+                exchange.disconnected = True
             exchange.request_body += message.get("body", b"")
             return message
 
@@ -1072,6 +1073,40 @@ async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bo
 
 
 @pytest.mark.asyncio
+async def test_release_reads_message(engine: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await _open_established(context, site)
+        await page.evaluate(
+            """async () => {
+              const response = await fetch("/events?tag=MARK-SSE");
+              window.reader = response.body.getReader();
+              await window.reader.read();
+            }"""
+        )
+        stream = site.recorder.transport_posts()[-1]
+        site.recorder.fault = "stall"
+        await page.evaluate("void (window.write = fetch('/api/count', {method: 'POST'}).then(r => r.json()))")
+        await _wait_until(lambda: site.recorder.transport_posts()[-1].stalled)
+        write = site.recorder.transport_posts()[-1]
+        await page.evaluate(
+            """() => {
+              window.reads = Promise.allSettled([
+                fetch("/search?q=get"), fetch("/search?q=head", {method: "HEAD"}), window.reader.read()
+              ]);
+            }"""
+        )
+        await _wait_until(lambda: sum(e.stalled for e in site.recorder.exchanges) == 3)
+        reads = [stream, *site.recorder.transport_posts()[-2:]]
+        await page.evaluate("navigator.serviceWorker.controller.postMessage({type: 'pytilpack-transport-release-reads'})")
+        await _wait_until(lambda: all(read.disconnected for read in reads))
+        assert await page.evaluate("window.reads.then(results => results.map(r => r.status))") == ["rejected"] * 3
+        assert not write.disconnected
+        site.recorder.resume = True
+        assert await page.evaluate("window.write") == {"count": 1}
+
+
+@pytest.mark.asyncio
 async def test_abandoned_navigations_do_not_interrupt_later_page(engine: str) -> None:
     site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
     async with _serve(site), _browser(engine=engine) as context:
@@ -1107,7 +1142,7 @@ async def test_form_submission_is_not_interrupted() -> None:
         await page.evaluate("document.querySelector('form').requestSubmit()")
         await _wait_until(lambda: sum(exchange.stalled for exchange in site.recorder.exchanges) >= 3)
         submission = next(exchange for exchange in site.recorder.exchanges if exchange.stalled)
-        await _wait_until(lambda: sum(e.disconnected for e in site.recorder.exchanges) >= 2)
+        await _wait_until(lambda: sum(e.disconnected for e in site.recorder.exchanges if e.stalled) >= 2)
         assert not submission.disconnected
 
         site.recorder.fault = None

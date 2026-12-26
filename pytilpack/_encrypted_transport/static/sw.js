@@ -8,6 +8,7 @@
   const RESEND_MESSAGE = "pytilpack-transport-resend";
   const ABORT_MESSAGE = "pytilpack-transport-abort";
   const SEND_MESSAGE = "pytilpack-transport-send";
+  const RELEASE_READS_MESSAGE = "pytilpack-transport-release-reads";
   const REFERRER_POLICY = "strict-origin";
   const KEM_P256 = 0x0010;
   const KDF_HKDF_SHA256 = 0x0001;
@@ -721,6 +722,10 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
   }
 
   self.pytilpackTransport = Object.freeze({ fetch: transportFetch });
+
+  self.addEventListener("message", (event) => {
+    if (event.data?.type === RELEASE_READS_MESSAGE) releaseReads(() => true);
+  });
 
   // pyfltr: allow-comment 画面を離れる時のsendBeaconは、fetchイベントに届く前に消えることがあるため、画面からメッセージで受けて送る。
   self.addEventListener("message", (event) => {

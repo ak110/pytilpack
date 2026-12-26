@@ -120,6 +120,21 @@ document.addEventListener("visibilitychange", () => {
   URLの前置きのあるアプリでは、前置きを含むURL（前置きが`/app`なら`/app/api/draft`）を渡す。
 - この送り方に対応していないバージョンのpytilpackから更新した直後は、最初に開いた画面でService Workerの更新が終わるまで、渡した送信が捨てられる。
 
+### 画面に戻った時に読み取り用の接続を空ける
+
+スマートフォンなどで画面に戻った時、応答が途絶えた通信が接続を占めたままになることがある。
+まず、`exclude_paths`に指定したヘルスチェックなどで、小さな応答が届くかを確かめる。
+応答が届かず、読み取りを打ち切って接続を空けたい時に、画面から次の合図を送る。
+
+```javascript
+navigator.serviceWorker?.controller?.postMessage({ type: "pytilpack-transport-release-reads" });
+```
+
+合図を受け取ったService Workerは、その時点で通信中の暗号化したGETとHEADをすべて打ち切る。
+同じService Workerを使う別のタブの要求や、受信中のSSEも対象になる。
+POSTなどの書き込みは続く。
+打ち切った読み取りは通常の通信失敗と同じ扱いになるため、画面側で失敗を受け取ってから必要な読み取りをやり直す。
+
 ### `ProxyFix`との順序
 
 `EncryptedTransport`で包んだ後に`ProxyFix`で包む（`ProxyFix`を外側にする）。
