@@ -84,16 +84,27 @@ def edit_file(
     default: typing.Callable[[typing.Any], typing.Any] | None = None,
     **dumps_kwargs: typing.Any,
 ) -> None:
-    if not isinstance(path, (str, pathlib.Path)):
-        path.seek(0)
-    original = pytilpack.io.read_text(path, encoding=encoding, errors=errors)
-    updated = edit(original, updates, ensure_ascii=ensure_ascii, default=default, **dumps_kwargs)
     if isinstance(path, (str, pathlib.Path)):
+        original = pytilpack.io.read_text(path, encoding=encoding, errors=errors)
+        updated = edit(original, updates, ensure_ascii=ensure_ascii, default=default, **dumps_kwargs)
         pytilpack.io.write_text(path, updated, encoding=encoding, errors=errors)
-    else:
-        path.seek(0)
-        pytilpack.io.write_text(path, updated, encoding=encoding, errors=errors)
-        path.truncate()
+        return
+
+    stream = typing.cast(typing.IO[typing.Any], path)
+    stream.seek(0)
+    content = stream.read()
+    original = content if isinstance(content, str) else bytes(content).decode(encoding=encoding, errors=errors)
+    updated = edit(original, updates, ensure_ascii=ensure_ascii, default=default, **dumps_kwargs)
+    # pyfltr: allow-comment: 追記モードの書き込みは常に末尾へ届くため、書く前に空にする
+    stream.seek(0)
+    stream.truncate()
+    try:
+        pytilpack.io.write_text(stream, updated, encoding=encoding, errors=errors)
+    except UnicodeError:
+        stream.seek(0)
+        stream.truncate()
+        stream.write(content)
+        raise
 
 
 @dataclasses.dataclass

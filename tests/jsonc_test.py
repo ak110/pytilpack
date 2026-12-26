@@ -146,9 +146,21 @@ def test_edit_file_stream(value: str, encoding: str) -> None:
         assert f.read() == expected
 
 
-def test_edit_file_stream_keeps_original_on_encode_error() -> None:
+@pytest.mark.parametrize("mode", ["r+", "a+", "r+b", "a+b"])
+@pytest.mark.parametrize("value", [1, 12345])
+def test_edit_file_opened_file(tmp_path: pathlib.Path, mode: str, value: int) -> None:
+    path = tmp_path / "a.jsonc"
+    path.write_bytes(b'{"x": 100} // note')
+    with path.open(mode) as f:
+        pytilpack.jsonc.edit_file(f, {("x",): value})
+    assert path.read_bytes() == f'{{"x": {value}}} // note'.encode()
+
+
+@pytest.mark.parametrize("mode", ["r+", "a+", "r+b", "a+b"])
+def test_edit_file_opened_file_keeps_original_on_encode_error(tmp_path: pathlib.Path, mode: str) -> None:
+    path = tmp_path / "a.jsonc"
     original = b'{"x": 100}'
-    stream = io.BytesIO(original)
-    with pytest.raises(UnicodeEncodeError):
-        pytilpack.jsonc.edit_file(stream, {("x",): "日"}, encoding="ascii", errors="strict")
-    assert stream.getvalue() == original
+    path.write_bytes(original)
+    with path.open(mode, encoding=None if "b" in mode else "ascii") as f, pytest.raises(UnicodeEncodeError):
+        pytilpack.jsonc.edit_file(f, {("x",): "日"}, encoding="ascii", errors="strict")
+    assert path.read_bytes() == original
