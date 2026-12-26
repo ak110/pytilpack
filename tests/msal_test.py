@@ -95,3 +95,19 @@ def test_file_token_cache_permission(tmp_path: pathlib.Path) -> None:
     cache.save()
     assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
     assert [p.name for p in tmp_path.iterdir()] == ["token_cache.json"]
+
+
+def test_retry_file_token_cache_save(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "missing" / "cache"
+    cache = pytilpack.msal.FileTokenCache(path)
+    data = {"AppMetadata": {"appmetadata--": {"client_id": None, "environment": None}}}
+    cache.get().add(data)
+    with pytest.raises(FileNotFoundError):
+        cache.save()
+    path.mkdir(parents=True)
+    with pytest.raises(OSError):
+        cache.save()
+    path.rmdir()
+    assert not list(path.parent.iterdir())
+    cache.save()
+    assert json.loads(pytilpack.msal.FileTokenCache(path).get().serialize()) == data
