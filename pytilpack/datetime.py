@@ -32,7 +32,7 @@ class YearMonth:
         try:
             _ = self.this_month
             return True
-        except ValueError:
+        except (ValueError, OverflowError):
             return False
 
     def _invalid_message(self) -> str:
@@ -75,7 +75,7 @@ class YearMonthDay:
         try:
             _ = self.this_day
             return True
-        except ValueError:
+        except (ValueError, OverflowError):
             return False
 
     def _invalid_message(self) -> str:

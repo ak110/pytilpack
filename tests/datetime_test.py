@@ -182,3 +182,18 @@ def test_toutc() -> None:
     assert pytilpack.datetime.toutc(midnight) == midnight.replace(tzinfo=dt.UTC)
     converted = pytilpack.datetime.toutc(midnight.replace(tzinfo=zoneinfo.ZoneInfo("Asia/Tokyo")))
     assert converted.isoformat() == "2024-12-31T15:00:00+00:00"
+
+
+@pytest.mark.parametrize("value", [10**12, -(10**12), 10**30, -(10**30)])
+def test_is_valid_huge_integer(value: int) -> None:
+    assert not pytilpack.datetime.YearMonth(value, 1).is_valid
+    assert not pytilpack.datetime.YearMonth(2020, value).is_valid
+    assert not pytilpack.datetime.YearMonthDay(value, 1, 1).is_valid
+    assert not pytilpack.datetime.YearMonthDay(2020, value, 1).is_valid
+    assert not pytilpack.datetime.YearMonthDay(2020, 1, value).is_valid
+
+
+@pytest.mark.parametrize("year,expected", [(0, False), (1, True), (9999, True), (10000, False)])
+def test_is_valid_year_boundary(year: int, expected: bool) -> None:
+    assert pytilpack.datetime.YearMonth(year, 1).is_valid is expected
+    assert pytilpack.datetime.YearMonthDay(year, 1, 1).is_valid is expected
