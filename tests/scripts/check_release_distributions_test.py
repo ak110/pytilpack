@@ -126,7 +126,9 @@ def test_pypi_publication(
                 "0" * 64 if proof == "wrong-digest" else digest,
                 "other.yaml" if proof == "wrong-workflow" else "release.yaml",
             )
-    if urls:
+    if complete:
+        index["pypi/pytilpack2/json"] = {"info": {"version": "1.2.3"}, "urls": urls}
+    elif urls:
         index["pypi/pytilpack2/1.2.3/json"] = {"urls": urls}
     requests = []
     sleeps: list[float] = []
@@ -143,7 +145,7 @@ def test_pypi_publication(
     else:
         with pytest.raises(ValueError, match=message):
             release.check_pypi(candidates, "1.2.3", complete=complete)
-    assert requests.count("pypi/pytilpack2/1.2.3/json") == attempts
+    assert requests.count("pypi/pytilpack2/json" if complete else "pypi/pytilpack2/1.2.3/json") == attempts
     assert sleeps == [10] * (attempts - 1)
 
 
@@ -160,27 +162,35 @@ def test_pypi_after_waits_only_for_missing_data(
     wheel, sdist = candidates
     digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in candidates}
     urls = [{"filename": name, "digests": {"sha256": digest}} for name, digest in digests.items()]
-    index_url = "https://pypi.org/pypi/pytilpack2/1.2.3/json"
+    index_url = "https://pypi.org/pypi/pytilpack2/json"
+    version_url = "https://pypi.org/pypi/pytilpack2/1.2.3/json"
+    info = {"version": "1.2.3"}
     wheel_url = f"https://pypi.org/integrity/pytilpack2/1.2.3/{wheel.name}/provenance"
     sdist_url = f"https://pypi.org/integrity/pytilpack2/1.2.3/{sdist.name}/provenance"
     wheel_proof = _provenance(wheel.name, digests[wheel.name])
     sdist_proof = _provenance(sdist.name, digests[sdist.name])
     if status == 404:
         responses = [
+            (index_url, {"info": {"version": "1.2.2"}, "urls": urls}),
+            (version_url, 404),
             (index_url, 404),
-            (index_url, {"urls": []}),
-            (index_url, {"urls": urls[:1]}),
+            (version_url, {"urls": []}),
+            (index_url, {"info": info, "urls": urls[:1]}),
             (wheel_url, wheel_proof),
-            (index_url, {"urls": urls}),
+            (index_url, {"info": info, "urls": urls}),
             (wheel_url, 404),
             (sdist_url, sdist_proof),
-            (index_url, {"urls": urls}),
+            (index_url, {"info": info, "urls": urls}),
             (wheel_url, wheel_proof),
             (sdist_url, sdist_proof),
         ]
         expected_sleeps = [10] * 4
     else:
-        responses = [(index_url, {"urls": urls}), (wheel_url, 404), (sdist_url, None if status == 200 else status)]
+        responses = [
+            (index_url, {"info": info, "urls": urls}),
+            (wheel_url, 404),
+            (sdist_url, None if status == 200 else status),
+        ]
         expected_sleeps = []
     responses_iter = iter(responses)
     sleeps: list[float] = []
@@ -200,8 +210,13 @@ def test_pypi_after_waits_only_for_missing_data(
     assert release.main() == result
     assert next(responses_iter, None) is None
     assert sleeps == expected_sleeps
-    diagnostic = capsys.readouterr().err
+    output, diagnostic = capsys.readouterr()
     if result == 0:
         assert not diagnostic
+        assert f"照会3/7: 配布物: {sdist.name}" in output
+        assert f"照会4/7: 公開証明: {wheel.name}" in output
     else:
         assert "公開候補の検査に失敗しました" in diagnostic
+        assert f"照会1/7: 公開証明: {wheel.name}" in output
+        assert "照会1/7" in diagnostic
+        assert sdist.name in diagnostic

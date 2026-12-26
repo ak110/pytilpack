@@ -71,8 +71,10 @@ def _pypi_json(path: str) -> dict | None:
     except urllib.error.HTTPError as exc:
         exc.close()
         if exc.code != 404:
-            raise
+            raise ValueError(f"PyPIの {path}: {exc}") from exc
         return None
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"PyPIの {path}: {exc}") from exc
 
 
 def _has_publish_attestation(provenance: dict, filename: str, digest: str) -> bool:
@@ -99,7 +101,11 @@ def check_pypi(files: tuple[pathlib.Path, pathlib.Path], version: str, *, comple
     for attempt in range(attempts):
         if attempt:
             time.sleep(_PYPI_AFTER_INTERVAL_SECONDS)
-        unconfirmed = _check_pypi_snapshot(expected, version, complete=complete)
+        label = f"PyPI照会{attempt + 1}/{attempts}"
+        try:
+            unconfirmed = _check_pypi_snapshot(expected, version, complete=complete, label=label)
+        except (ValueError, KeyError) as exc:
+            raise ValueError(f"{label}: {exc}") from exc
         if not unconfirmed:
             return
     raise ValueError(
@@ -108,8 +114,10 @@ def check_pypi(files: tuple[pathlib.Path, pathlib.Path], version: str, *, comple
     )
 
 
-def _check_pypi_snapshot(expected: dict[str, str], version: str, *, complete: bool) -> set[str]:
-    release = _pypi_json(f"pypi/{_PROJECT}/{version}/json")
+def _check_pypi_snapshot(expected: dict[str, str], version: str, *, complete: bool, label: str) -> set[str]:
+    release = _pypi_json(f"pypi/{_PROJECT}/json") if complete else None
+    if release is None or release["info"]["version"] != version:
+        release = _pypi_json(f"pypi/{_PROJECT}/{version}/json")
     published = set()
     for file in release["urls"] if release is not None else ():
         filename, digest = file["filename"], file["digests"]["sha256"]
@@ -118,10 +126,13 @@ def _check_pypi_snapshot(expected: dict[str, str], version: str, *, complete: bo
         published.add(filename)
 
     unconfirmed = expected.keys() - published if complete else set()
+    for filename in sorted(unconfirmed):
+        print(f"{label}: 配布物: {filename} の反映待ち", flush=True)
     for filename in sorted(published):
         digest = expected[filename]
         provenance = _pypi_json(f"integrity/{_PROJECT}/{version}/{filename}/provenance")
         if provenance is None and complete:
+            print(f"{label}: 公開証明: {filename} の反映待ち", flush=True)
             unconfirmed.add(filename)
             continue
         if provenance is None or not _has_publish_attestation(provenance, filename, digest):
