@@ -37,6 +37,10 @@ def test_markdownfy_with_html_tag():
     assert "<script>" not in result
     assert "&lt;script&gt;" in result
 
+    result = pytilpack.markdown.markdownfy("<style>body{display:none}</style><p>hi</p>")
+    assert "<style" not in result
+    assert "<p>hi</p>" in result
+
     fragment = "<details><summary>サマリ</summary>詳細</details>"
     result = pytilpack.markdown.markdownfy(fragment)
     assert fragment in result
@@ -69,3 +73,7 @@ def test_inline_code() -> None:
     assert pytilpack.markdown.inline_code("`foo") == "`` `foo ``"
     assert pytilpack.markdown.inline_code("foo`") == "`` foo` ``"
     assert pytilpack.markdown.inline_code("foo``bar") == "```foo``bar```"
+    assert pytilpack.markdown.inline_code(" foo ") == "`  foo  `"
+    assert pytilpack.markdown.inline_code(" foo") == "` foo`"
+    assert pytilpack.markdown.inline_code("foo ") == "`foo `"
+    assert pytilpack.markdown.inline_code("  ") == "`  `"

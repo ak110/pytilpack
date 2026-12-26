@@ -107,7 +107,6 @@ ALLOWED_TAGS = {
     "span",
     "strike",
     "strong",
-    "style",
     "sub",
     "summary",
     "sup",
@@ -151,7 +150,10 @@ def escape(text: str) -> str:
 def inline_code(text: str) -> str:
     max_backticks = max((len(m.group()) for m in re.finditer(r"`+", text)), default=0)
     delimiter = "`" * (max_backticks + 1)
-    if text.startswith("`") or text.endswith("`"):
+    # pyfltr: allow-comment CommonMarkは、両端が空白で全体が空白だけでないコードスパンから、両端の空白を1文字ずつ除く。
+    # pyfltr: allow-comment https://spec.commonmark.org/0.31.2/#code-spans
+    loses_spaces = text.startswith(" ") and text.endswith(" ") and text.strip(" ") != ""
+    if text.startswith("`") or text.endswith("`") or loses_spaces:
         return f"{delimiter} {text} {delimiter}"
     return f"{delimiter}{text}{delimiter}"
 
