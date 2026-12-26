@@ -1,3 +1,4 @@
+import json
 import types
 import typing
 
@@ -5,6 +6,63 @@ import httpx
 import pytest
 
 import pytilpack.httpx
+
+
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("body", ["bytes", "generator", "uncached"])
+@pytest.mark.asyncio
+async def test_retry_body(direct: bool, body: str) -> None:
+    sent: list[bytes] = []
+
+    async def stream() -> typing.AsyncIterator[bytes]:
+        yield b"order=42"
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(request.content)
+        return httpx.Response(429 if len(sent) == 1 else 200, headers={"Retry-After": "0"})
+
+    class StreamingTransport(httpx.AsyncBaseTransport):
+        @typing.override
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            assert isinstance(request.stream, httpx.AsyncByteStream)
+            sent.append(b"".join([chunk async for chunk in request.stream]))
+            return httpx.Response(429, headers={"Retry-After": "0"})
+
+    transport = StreamingTransport() if body == "uncached" else httpx.MockTransport(respond)
+    content = b"order=42" if body == "bytes" else stream()
+    url = "https://example.com/orders"
+    if direct:
+        async with httpx.AsyncClient(transport=transport) as client:
+            response = await pytilpack.httpx.arequest_with_retry(client, "POST", url, max_retries=2, content=content)
+    else:
+        async with pytilpack.httpx.RetryAsyncClient(transport=transport, max_retries=2) as retry_client:
+            response = await retry_client.post(url, content=content)
+
+    if body == "uncached":
+        assert sent == [b"order=42"]
+        assert response.status_code == 429
+    else:
+        assert sent == [b"order=42", b"order=42"]
+        assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_retry_keeps_original_json() -> None:
+    order = {"order": 42}
+    sent: list[tuple[bytes, str]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append((request.content, request.headers["Content-Type"]))
+        order.clear()
+        return httpx.Response(429 if len(sent) == 1 else 200, headers={"Retry-After": "0"})
+
+    async with pytilpack.httpx.RetryAsyncClient(transport=httpx.MockTransport(respond)) as client:
+        response = await client.post("https://example.com/orders", json=order)
+    assert response.status_code == 200
+    assert len(sent) == 2
+    assert sent[0] == sent[1]
+    assert json.loads(sent[0][0]) == {"order": 42}
+    assert sent[0][1] == "application/json"
 
 
 @pytest.fixture(name="waits")

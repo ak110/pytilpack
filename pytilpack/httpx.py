@@ -88,6 +88,8 @@ async def _request_with_retry(
         resp = await request(method, url, **kwargs)
         if resp.status_code != 429 or attempt >= max_retries:
             return resp
+        if attempt == 1 and not _prepare_replay(resp, kwargs):
+            return resp
         retry_after = pytilpack.http.get_retry_after(resp.headers.get("Retry-After"))
         wait = backoff.wait(retry_after)
         if retry_after is None:
@@ -99,3 +101,24 @@ async def _request_with_retry(
         )
         await asyncio.sleep(wait)
         attempt += 1
+
+
+def _prepare_replay(response: httpx.Response, kwargs: dict[str, typing.Any]) -> bool:
+    if isinstance(kwargs.get("content"), (bytes, str, type(None))) and all(
+        kwargs.get(key) is None for key in ("data", "json", "files")
+    ):
+        return True
+    if response.history and not response.history[0].is_redirect:
+        return False
+    request = response.history[0].request if response.history else response.request
+    try:
+        kwargs["content"] = request.content
+    except httpx.RequestNotRead:
+        return False
+    for key in ("data", "json", "files"):
+        kwargs.pop(key, None)
+    if "Content-Type" in request.headers:
+        headers = httpx.Headers(kwargs.get("headers"))
+        headers["Content-Type"] = request.headers["Content-Type"]
+        kwargs["headers"] = headers
+    return True
