@@ -3,10 +3,48 @@ import datetime as dt
 import logging
 import threading
 import types
+import typing
 
 import pytest
 
+import pytilpack.asyncio
 import pytilpack.healthcheck
+
+
+@pytest.mark.parametrize("kind", ["instance", "method", "lambda"])
+@pytest.mark.parametrize("fail", [True, False])
+@pytest.mark.asyncio
+async def test_awaitable_result(kind: str, fail: bool) -> None:
+    class Check:
+        calls = 0
+
+        async def __call__(self) -> int:
+            self.calls += 1
+            if fail:
+                raise ValueError("offline")
+            return 42
+
+    check = Check()
+    checks: dict[str, typing.Callable[[], typing.Awaitable[int]]] = {
+        "instance": check,
+        "method": check.__call__,
+        "lambda": lambda: check(),
+    }
+    func = checks[kind]
+    result = await pytilpack.healthcheck.run([pytilpack.healthcheck.make_entry("db", func)])
+    assert check.calls == 1
+    assert result["status"] == ("fail" if fail else "ok")
+    details = result.get("details")
+    assert details is not None
+    assert details["db"]["status"] == result["status"]
+    wrapped: typing.Callable[[], typing.Awaitable[int]] = pytilpack.asyncio.ensure_async(func)
+    if fail:
+        assert details["db"].get("error") == "ValueError: offline"
+        with pytest.raises(ValueError, match="offline"):
+            await wrapped()
+    else:
+        assert await wrapped() == 42
+    assert check.calls == 2
 
 
 def sync_success_check() -> None:
