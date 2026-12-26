@@ -147,6 +147,7 @@ def login_user(auth_id: str, remember: bool = True, set_cookie: bool = True) -> 
 
 def logout_user() -> None:
     quart_auth.logout_user()
+    quart.g.quart_auth_current_user = None
 
 
 async def ensure_user_loaded() -> None:

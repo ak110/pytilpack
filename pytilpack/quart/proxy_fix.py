@@ -1,7 +1,8 @@
-__lazy_modules__ = ["copy", "hypercorn.typing", "logging", "pytilpack", "pytilpack.web", "quart", "quart_auth", "typing"]
+__lazy_modules__ = ["copy", "hypercorn.typing", "logging", "pytilpack", "pytilpack.web", "quart", "quart_auth", "re", "typing"]
 
 import copy
 import logging
+import re
 import typing
 
 import hypercorn.typing
@@ -14,6 +15,8 @@ from pytilpack import _proxy
 __all__ = ["ProxyFix"]
 
 logger = logging.getLogger(__name__)
+
+_HOST_PORT = re.compile(r"(\[[^\]]*\]|[^:]*)(?::([0-9]+))?")
 
 
 class ProxyFix:
@@ -71,27 +74,21 @@ class ProxyFix:
             if forwarded_host:
                 validated_host = _proxy.trusted_host(forwarded_host, self.trusted_hosts, logger)
                 if validated_host is not None:
-                    host_val = validated_host
-                    host, port = host_val, None
-                    if ":" in host_val and not host_val.startswith("["):
-                        h, p = host_val.rsplit(":", 1)
-                        if p.isdigit():
-                            host, port = h, int(p)
+                    host, port = _split_host_port(validated_host)
                     orig_server = scope.get("server") or (None, None)
                     orig_port = orig_server[1]
                     scope["server"] = (host, port or orig_port or 0)
-                    headers = [(hn, hv) for hn, hv in headers if hn.lower() != b"host"]
-                    host_hdr = host if port is None else f"{host}:{port}"
-                    headers.append((b"host", host_hdr.encode("utf-8", errors="replace")))
+                    headers = _replace_host(headers, validated_host)
 
             forwarded_port = self._get_trusted_value(b"x-forwarded-port", headers, self.x_port)
             if forwarded_port and forwarded_port.isdigit():
                 port_int = int(forwarded_port)
                 orig_server = scope.get("server") or (None, None)
-                orig_host = str(orig_server[0])
-                scope["server"] = (orig_host, port_int)
-                headers = [(hn, hv) for hn, hv in headers if hn.lower() != b"host"]
-                headers.append((b"host", f"{orig_host}:{port_int}".encode()))
+                orig_host = orig_server[0] or _split_host_port(_get_host(headers))[0]
+                if orig_host:
+                    scope["server"] = (orig_host, port_int)
+                    url_host = f"[{orig_host}]" if ":" in orig_host else orig_host
+                    headers = _replace_host(headers, f"{url_host}:{port_int}")
 
             forwarded_prefix = self._get_trusted_value(b"x-forwarded-prefix", headers, self._x_prefix)
             if forwarded_prefix:
@@ -123,3 +120,20 @@ class ProxyFix:
             (value.decode("utf-8", errors="replace") for header_name, value in headers if header_name.lower() == name),
             trusted_hops,
         )
+
+
+# pyfltr: allow-comment scope["server"]のIPv6アドレスは角括弧を付けないため、ホストは角括弧を外して返す。
+def _split_host_port(value: str) -> tuple[str, int | None]:
+    match = _HOST_PORT.fullmatch(value)
+    if match is None:
+        return value, None
+    host, port = match.groups()
+    return host.removeprefix("[").removesuffix("]"), int(port) if port else None
+
+
+def _get_host(headers: typing.Iterable[tuple[bytes, bytes]]) -> str:
+    return next((value.decode("utf-8", errors="replace") for name, value in headers if name.lower() == b"host"), "")
+
+
+def _replace_host(headers: typing.Iterable[tuple[bytes, bytes]], host: str) -> list[tuple[bytes, bytes]]:
+    return [*((name, value) for name, value in headers if name.lower() != b"host"), (b"host", host.encode())]

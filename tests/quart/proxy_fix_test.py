@@ -313,3 +313,38 @@ async def test_quoted_prefix_across_header_lines(hops: int, expected: str) -> No
     scope = _make_scope([(b"x-forwarded-prefix", b"/first"), (b"x-forwarded-prefix", b'"/app,part", /last')])
     await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
     assert captured[0]["root_path"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("server", "headers", "expected_server", "expected_host"),
+    [
+        (("localhost", 5000), {b"x-forwarded-host": b"[::1]:8443"}, ("::1", 8443), [b"[::1]:8443"]),
+        (("localhost", 5000), {b"x-forwarded-host": b"[::1]"}, ("::1", 5000), [b"[::1]"]),
+        (("localhost", 5000), {b"x-forwarded-host": b"example.com:8443"}, ("example.com", 8443), [b"example.com:8443"]),
+        (None, {b"x-forwarded-host": b"[::1]:8443", b"x-forwarded-port": b"443"}, ("::1", 443), [b"[::1]:443"]),
+        (("::1", 5000), {b"x-forwarded-port": b"443"}, ("::1", 443), [b"[::1]:443"]),
+        (None, {b"host": b"example.com:5000", b"x-forwarded-port": b"443"}, ("example.com", 443), [b"example.com:443"]),
+        (None, {b"host": b"[::1]:5000", b"x-forwarded-port": b"443"}, ("::1", 443), [b"[::1]:443"]),
+        (None, {b"x-forwarded-port": b"443"}, None, []),
+    ],
+)
+async def test_forwarded_host_and_port(
+    server: tuple[str, int] | None,
+    headers: dict[bytes, bytes],
+    expected_server: tuple[str, int] | None,
+    expected_host: list[bytes],
+) -> None:
+    _, middleware = _make_app({"x_host": 1, "x_port": 1})
+    captured: list[dict] = []
+
+    async def capture(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
+        del receive, send
+        captured.append(scope)
+
+    middleware.asgi_app = capture
+    scope = _make_scope(list(headers.items())) | {"server": server}
+    await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
+
+    assert captured[0]["server"] == expected_server
+    assert [value for name, value in captured[0]["headers"] if name == b"host"] == expected_host
