@@ -131,6 +131,9 @@ class SyncMixin(_QueryMixin, _ReprMixin, _ToDictMixin, SyncAsyncBridgeMixin):
                 "初期化済みの接続をそのまま使う（term()の後も再初期化はできない）"
             )
 
+        # pyfltr: allow-comment 複数のDBを同時に使えるよう、接続と同じくinit()を呼んだクラスごとに持つ。
+        cls.session_var = contextvars.ContextVar("session_var")
+
         engine_kwargs = _engine_kwargs(kwargs, pool_size, max_overflow, pool_recycle, pool_pre_ping)
         cls.engine = sqlalchemy.create_engine(url, **engine_kwargs)
         atexit.register(cls.engine.dispose)
@@ -205,8 +208,10 @@ class SyncMixin(_QueryMixin, _ReprMixin, _ToDictMixin, SyncAsyncBridgeMixin):
                 f" thread={threading.get_ident():x},"
                 f" task={pytilpack.asyncio.get_task_id_hex()}",
             )
-        safe_close(session)
-        cls.session_var.reset(token)
+        try:
+            safe_close(session)
+        finally:
+            cls.session_var.reset(token)
         # arid: enable
 
     # arid: disable

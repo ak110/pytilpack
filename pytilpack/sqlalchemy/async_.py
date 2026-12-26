@@ -138,14 +138,10 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
                 "初期化済みの接続をそのまま使う（term()の後も再初期化はできない）"
             )
 
-        engine_kwargs = _engine_kwargs(
-            kwargs,
-            pool_size,
-            max_overflow,
-            pool_recycle,
-            pool_pre_ping,
-            disable_pool=pool_size is not None and pool_size < 0,
-        )
+        # pyfltr: allow-comment 複数のDBを同時に使えるよう、接続と同じくinit()を呼んだクラスごとに持つ。
+        cls.session_var = contextvars.ContextVar("session_var")
+
+        engine_kwargs = _engine_kwargs(kwargs, pool_size, max_overflow, pool_recycle, pool_pre_ping)
 
         cls._init_args = _InitArgs(
             url=url,

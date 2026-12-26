@@ -1,4 +1,14 @@
-__lazy_modules__ = ["datetime", "logging", "secrets", "sqlalchemy", "sqlalchemy.sql.base", "time", "typing"]
+__lazy_modules__ = [
+    "datetime",
+    "logging",
+    "secrets",
+    "sqlalchemy",
+    "sqlalchemy.engine",
+    "sqlalchemy.exc",
+    "sqlalchemy.sql.base",
+    "time",
+    "typing",
+]
 
 import datetime as dt
 import logging
@@ -7,6 +17,8 @@ import time
 import typing
 
 import sqlalchemy
+import sqlalchemy.engine
+import sqlalchemy.exc
 import sqlalchemy.sql.base
 
 _SENTINEL = object()
@@ -20,10 +32,9 @@ def _engine_kwargs(
     max_overflow: int | None,
     pool_recycle: int | None,
     pool_pre_ping: bool,
-    disable_pool: bool = False,
 ) -> dict[str, typing.Any]:
     result = kwargs.copy()
-    if disable_pool:
+    if pool_size is not None and pool_size < 0:
         result["poolclass"] = sqlalchemy.pool.NullPool
     else:
         if pool_size is not None:
@@ -160,11 +171,19 @@ class _ToDictMixin:
         }
 
 
+# pyfltr: allow-comment クエリにもパスワードを書けるため（libpqの`password`やpyodbcの`odbc_connect`など）、クエリは表示しない。
+def _mask_url(url: str) -> str:
+    try:
+        return sqlalchemy.engine.make_url(url).set(query={}).render_as_string(hide_password=True)
+    except (sqlalchemy.exc.ArgumentError, ValueError):
+        return "解析できない形式"
+
+
 class _WaitForConnectionState:
     def __init__(self, url: str, timeout: float) -> None:
         self.url = url
         self.timeout = timeout
-        self.start_time = time.time()
+        self.start_time = time.monotonic()
         self.failed = False
 
     def on_success(self) -> None:
@@ -175,10 +194,10 @@ class _WaitForConnectionState:
         if not self.failed:
             self.failed = True
             logger.info("DB接続待機中 . . .")
-        remain_time = self.timeout - (time.time() - self.start_time)
+        remain_time = self.timeout - (time.monotonic() - self.start_time)
         if remain_time <= 0:
             raise RuntimeError(
-                f"DB接続タイムアウト (URL: {self.url}、待機: {self.timeout}秒)。"
+                f"DB接続タイムアウト (URL: {_mask_url(self.url)}、待機: {self.timeout}秒)。"
                 "DBサーバーが起動して接続を受け付けるかを確かめるか、timeout（CLIでは--timeout）を延ばして再実行する"
             ) from exc
         return min(1, remain_time)

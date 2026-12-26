@@ -359,3 +359,63 @@ async def test_async_methods() -> None:
         assert paginator.total_items == 5
         assert [item.unique_id for item in paginator.items] == names[:3]
         assert paginator.pages == 2
+
+
+def _make_isolated_base(url: str, **kwargs: typing.Any) -> typing.Any:
+
+    class IsolatedBase(sqlalchemy.orm.DeclarativeBase, pytilpack.sqlalchemy.SyncMixin):  # pylint: disable=too-many-ancestors
+        pass
+
+    IsolatedBase.init(url, **kwargs)
+    return IsolatedBase
+
+
+def test_sessions_are_isolated_between_bases() -> None:
+    base1 = _make_isolated_base("sqlite:///:memory:")
+    base2 = _make_isolated_base("sqlite:///:memory:")
+
+    with base1.session_scope() as session1:
+        with pytest.raises(RuntimeError, match="セッションが開始されていません"):
+            base2.session()
+        with base2.session_scope() as session2:
+            assert base1.session() is session1
+            assert base2.session() is session2
+            assert session1.get_bind() is base1.engine
+            assert session2.get_bind() is base2.engine
+        assert base1.session() is session1
+
+
+def test_close_session_resets_session_var_when_interrupted() -> None:
+    base = _make_isolated_base("sqlite:///:memory:")
+    token = base.start_session()
+    with (
+        unittest.mock.patch.object(base.session(), "close", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        base.close_session(token)
+    with pytest.raises(RuntimeError, match="セッションが開始されていません"):
+        base.session()
+
+
+def test_negative_pool_size_does_not_reuse_connection(tmp_path: pathlib.Path) -> None:
+    base = _make_isolated_base(f"sqlite:///{tmp_path / 'test.db'}", pool_size=-1)
+    with base.connect() as conn:
+        conn.exec_driver_sql("CREATE TEMP TABLE connection_marker (value INTEGER)")
+        conn.commit()
+    with base.connect() as conn:
+        query = "SELECT name FROM sqlite_temp_master WHERE name = 'connection_marker'"
+        assert conn.exec_driver_sql(query).scalar_one_or_none() is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["user:SECRET@/missing/db.sqlite3", "/missing/db.sqlite3?password=SECRET"],
+)
+def test_wait_for_connection_hides_password(path: str) -> None:
+    with (
+        unittest.mock.patch("sqlalchemy.create_engine", side_effect=RuntimeError("refused")),
+        pytest.raises(RuntimeError, match="DB接続タイムアウト") as error,
+    ):
+        pytilpack.sqlalchemy.wait_for_connection(f"postgresql://{path}", timeout=0)
+    assert "SECRET" not in str(error.value)
+    assert "/missing/db.sqlite3" in str(error.value)

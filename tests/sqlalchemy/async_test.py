@@ -529,3 +529,33 @@ async def test_close_session_resets_session_var_when_cancelled(tmp_path) -> None
         assert IsolatedBase.session_var.get(None) is before
     finally:
         await IsolatedBase.term()
+
+
+@pytest.mark.asyncio
+async def test_sessions_are_isolated_between_bases() -> None:
+    base1, _ = _make_isolated_base()
+    base2, _ = _make_isolated_base()
+    base1.init("sqlite+aiosqlite:///:memory:")
+    base2.init("sqlite+aiosqlite:///:memory:")
+    try:
+        async with base1.session_scope() as session1:
+            with pytest.raises(RuntimeError, match="セッションが開始されていません"):
+                base2.session()
+            async with base2.session_scope() as session2:
+                assert base1.session() is session1
+                assert base2.session() is session2
+            assert base1.session() is session1
+    finally:
+        await base1.term()
+        await base2.term()
+
+
+@pytest.mark.asyncio
+async def test_await_for_connection_hides_password() -> None:
+    with (
+        unittest.mock.patch("sqlalchemy.ext.asyncio.create_async_engine", side_effect=RuntimeError("refused")),
+        pytest.raises(RuntimeError, match="DB接続タイムアウト") as error,
+    ):
+        await pytilpack.sqlalchemy.await_for_connection("postgresql+asyncpg://user:SECRET@localhost/db", timeout=0)
+    assert "SECRET" not in str(error.value)
+    assert "localhost/db" in str(error.value)
