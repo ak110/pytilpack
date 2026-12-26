@@ -25,17 +25,17 @@ class CachedFileLoader[T]:
         if not path.exists():
             raise FileNotFoundError(f"ファイルが存在しません: {path}。パスの指定を見直すか、ファイルを作成してから呼び出す")
 
+        effective_loader = loader if loader is not None else self._loader
+        if effective_loader is None:
+            raise ValueError("ローダー関数が指定されていません。load()のloader引数か、CachedFileLoader()のloader引数で指定する")
+
         stats = path.stat()
         current_mtime = stats.st_mtime
 
         if cache_entry := self._cache.get(path):
-            if cache_entry.mtime >= current_mtime and (loader is None or loader is cache_entry.loader):
+            if cache_entry.mtime == current_mtime and cache_entry.loader is effective_loader:
                 return cache_entry.data
             self.remove(path)
-
-        effective_loader = loader if loader is not None else self._loader
-        if effective_loader is None:
-            raise ValueError("ローダー関数が指定されていません。load()のloader引数か、CachedFileLoader()のloader引数で指定する")
 
         data = effective_loader(path)
         self._cache[path] = CacheEntry(current_mtime, data, effective_loader)

@@ -31,6 +31,8 @@ def test_cached_file_loader_errors(tmp_path: pathlib.Path, counting_loader: Coun
     with pytest.raises(ValueError, match="loader"):
         loader.load(path)
     assert loader.load(path, loader=loader_func) == "sample"
+    with pytest.raises(ValueError, match="loader"):
+        loader.load(path)
 
     missing = tmp_path / "missing"
     loader = cache.CachedFileLoader(loader_func)
@@ -76,3 +78,29 @@ def test_cached_file_loader(
     loader_upper = cache.CachedFileLoader(lambda p: p.read_text().upper())
     assert loader_upper.load(test_file) == "UPDATED"
     assert loader_upper.load(test_file, lambda p: p.read_text().lower()) == "updated"
+
+
+def test_cached_file_loader_restores_default_loader(tmp_path: pathlib.Path, counting_loader: CountingLoaderType) -> None:
+    loader_func, get_count = counting_loader
+    path = tmp_path / "sample.txt"
+    path.write_text("abc")
+    loader = cache.CachedFileLoader(loader_func)
+    assert loader.load(path, lambda p: p.read_text().upper()) == "ABC"
+    assert loader.load(path) == "abc"
+    assert loader.load(path, loader_func) == "abc"
+    assert get_count() == 1
+
+
+def test_cached_file_loader_older_mtime(tmp_path: pathlib.Path, counting_loader: CountingLoaderType) -> None:
+    loader_func, get_count = counting_loader
+    path = tmp_path / "sample.txt"
+    path.write_text("abc")
+    loader = cache.CachedFileLoader(loader_func)
+    assert loader.load(path) == "abc"
+
+    previous_stat = path.stat()
+    path.write_text("xyz")
+    os.utime(path, ns=(previous_stat.st_atime_ns, previous_stat.st_mtime_ns - 2_000_000_000))
+    assert loader.load(path) == "xyz"
+    assert loader.load(path) == "xyz"
+    assert get_count() == 2
