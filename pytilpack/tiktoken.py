@@ -40,6 +40,11 @@ def get_encoding_for_model(model_name: str) -> tiktoken.Encoding:
     return encoding
 
 
+def _count_tokens(encoding: tiktoken.Encoding, text: str) -> int:
+    # pyfltr: allow-comment — encodeは、特殊トークンと同じ文字列を含む文章でValueErrorを送出する。
+    return len(encoding.encode_ordinary(text))
+
+
 def num_tokens_from_messages(
     model: str,
     messages: list[openai.types.chat.ChatCompletionMessageParam],
@@ -56,21 +61,21 @@ def num_tokens_from_messages(
         num_tokens += tokens_per_message
 
         if (role := message.get("role")) is not None:
-            num_tokens += len(encoding.encode(role))
+            num_tokens += _count_tokens(encoding, role)
 
         if (name := message.get("name")) is not None:
             assert isinstance(name, str)
-            num_tokens += len(encoding.encode(name))
+            num_tokens += _count_tokens(encoding, name)
             num_tokens += tokens_per_name
 
         if (content := message.get("content")) is not None:
             if isinstance(content, str):
-                num_tokens += len(encoding.encode(content))
+                num_tokens += _count_tokens(encoding, content)
             else:
                 for item in content:
-                    num_tokens += len(encoding.encode(item["type"]))
+                    num_tokens += _count_tokens(encoding, item["type"])
                     if item["type"] == "text":
-                        num_tokens += len(encoding.encode(item["text"]))
+                        num_tokens += _count_tokens(encoding, item["text"])
                     elif item["type"] == "image_url":
                         num_tokens += _calculate_image_token_cost(
                             item["image_url"]["url"],
@@ -80,11 +85,11 @@ def num_tokens_from_messages(
         if (tool_calls := message.get("tool_calls")) is not None:
             for tool_call in tool_calls:  # type: ignore[attr-defined]
                 if tool_call.get("type") == "function" and (function := tool_call.get("function")) is not None:
-                    num_tokens += len(encoding.encode(function.get("name", "")))
-                    num_tokens += len(encoding.encode(function.get("arguments", "")))
+                    num_tokens += _count_tokens(encoding, function.get("name", ""))
+                    num_tokens += _count_tokens(encoding, function.get("arguments", ""))
                 elif tool_call.get("type") == "custom" and (custom := tool_call.get("custom")) is not None:
-                    num_tokens += len(encoding.encode(custom.get("name", "")))
-                    num_tokens += len(encoding.encode(custom.get("input", "")))
+                    num_tokens += _count_tokens(encoding, custom.get("name", ""))
+                    num_tokens += _count_tokens(encoding, custom.get("input", ""))
 
     num_tokens += 3
 
@@ -138,7 +143,7 @@ def num_tokens_from_texts(model: str, texts: list[str] | str) -> int:
     if isinstance(texts, str):
         texts = [texts]
     enc = get_encoding_for_model(model)
-    return sum(len(enc.encode(text)) for text in texts)
+    return sum(_count_tokens(enc, text) for text in texts)
 
 
 @pytilpack.python.deprecated("Use pytilpack.tiktoken.num_tokens_for_tools instead.")
@@ -181,7 +186,7 @@ def num_tokens_for_tools(
             func_desc = function.get("description", "")
             if func_desc.endswith("."):
                 func_desc = func_desc[:-1]
-            num_tokens += len(encoding.encode(f"{func_name}:{func_desc}"))
+            num_tokens += _count_tokens(encoding, f"{func_name}:{func_desc}")
 
             parameters = function.get("parameters", {})
             properties = typing.cast(dict[str, dict[str, typing.Any]], parameters.get("properties", {}))
@@ -192,13 +197,13 @@ def num_tokens_for_tools(
 
                     prop_type = fields.get("type", "")
                     prop_desc = fields.get("description", "")
-                    num_tokens += len(encoding.encode(f"{prop_name}:{prop_type}:{prop_desc}"))
+                    num_tokens += _count_tokens(encoding, f"{prop_name}:{prop_type}:{prop_desc}")
 
                     if "enum" in fields:
                         num_tokens += enum_init
                         for item in fields["enum"]:
                             num_tokens += enum_item
-                            num_tokens += len(encoding.encode(item))
+                            num_tokens += _count_tokens(encoding, item)
 
         except Exception:
             logger.error(

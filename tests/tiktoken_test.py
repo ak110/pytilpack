@@ -103,6 +103,28 @@ def test_num_tokens_from_texts():
     assert pytilpack.tiktoken.num_tokens_from_texts("gpt-4-turbo-2024-04-09", "1+1=2です。") == 7
 
 
+def test_special_token_text_counted_as_ordinary() -> None:
+    model = "gpt-4o"
+    text = "a <|endoftext|> b"
+    encoding = tiktoken.encoding_for_model(model)
+    text_tokens = len(encoding.encode(text, disallowed_special=()))
+    assert text_tokens > len(encoding.encode(text, allowed_special="all"))
+    assert pytilpack.tiktoken.num_tokens_from_texts(model, text) == text_tokens
+
+    def message_tokens(content: str) -> int:
+        return pytilpack.tiktoken.num_tokens_from_messages(model, [{"role": "user", "content": content}])
+
+    assert message_tokens(text) - message_tokens("") == text_tokens
+
+    def tool_tokens(enum: list[str]) -> int:
+        parameters: dict[str, object] = {"type": "object", "properties": {"x": {"type": "string", "enum": enum}}}
+        return pytilpack.tiktoken.num_tokens_for_tools(
+            model, [{"type": "function", "function": {"name": "f", "parameters": parameters}}]
+        )
+
+    assert tool_tokens([text, "a"]) - tool_tokens(["", "a"]) == text_tokens
+
+
 @pytest.mark.parametrize(
     "model,expected",
     [("gpt-3.5-turbo", 105), ("gpt-4", 105), ("gpt-4o", 101), ("gpt-4o-mini", 101)],
