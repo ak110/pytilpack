@@ -7,8 +7,10 @@ import typing
 
 class RateLimiter:
     def __init__(self, rate: float, per: float = 1.0) -> None:
-        self._max_tokens = rate
-        self._tokens = rate
+        if rate <= 0 or per <= 0:
+            raise ValueError(f"rateとperには正の数を指定する: rate={rate}, per={per}")
+        self._max_tokens = max(1.0, rate)
+        self._tokens = self._max_tokens
         self._refill_rate = rate / per
         self._last_refill = time.monotonic()
         self._lock = asyncio.Lock()
