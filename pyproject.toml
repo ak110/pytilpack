@@ -181,7 +181,7 @@ pytest-impact-selection = true
 preset = "latest"
 python = true
 ty = true
-# 所要時間が長いため手元では起動せず、CIの全検査が`--enable=pylint`で実行する。
+# 所要時間が長いため手元では起動せず、CIの静的解析のジョブが`--enable=pylint`で実行する。
 pylint = false
 # tyは型推論が発展途上のため、サードパーティの型定義やParamSpec周りの偽陽性を抑制する
 ty-args = [
@@ -200,7 +200,7 @@ ty-args = [
     "--ignore", "redundant-cast",
 ]
 # 推奨ガイドの`pylint-args = ["--jobs=4"]`は指定しない。
-# 全検査の基準となるバージョンであるPython 3.15では、pylintの並列実行が用いるdill（0.4.1時点）が未対応で、
+# 静的解析の基準となるバージョンであるPython 3.15では、pylintの並列実行が用いるdill（0.4.1時点）が未対応で、
 # pylintが`co_lnotab`の参照で異常終了するため。Python 3.15に対応するdillの公開後に戻す。
 # 口語的な日本語表現を検出する。対象は全ファイルで、
 # 既定の重大度は警告のためCI・pre-commitは失敗しない。

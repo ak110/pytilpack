@@ -28,9 +28,22 @@ jobs:
     defaults:
       run:
         shell: bash
+    # 静的解析は基準とする1つのPythonのバージョンだけで実行し（part: lint）、
+    # ほかのバージョンを含む全バージョンでは、pytestで実行時の互換性だけを検証する（part: pytest）。
+    # 同じランナーでpytestと静的解析を同時に動かすとCPUを取り合い、CI全体の終わりが遅れるため、ジョブを分ける。
     strategy:
       matrix:
-        python-version: [ "3.12", "3.13", "3.14", "3.15" ]
+        include:
+          - python-version: "3.12"
+            part: pytest
+          - python-version: "3.13"
+            part: pytest
+          - python-version: "3.14"
+            part: pytest
+          - python-version: "3.15"
+            part: pytest
+          - python-version: "3.15"
+            part: lint
     env:
       UV_PYTHON: ${{ matrix.python-version }}
       # mise等がGitHub APIを呼び出す際のレート制限（403）回避。
@@ -50,7 +63,7 @@ jobs:
 
       # キャッシュのキーへ使う、イメージが同梱するpyfltrのバージョン。イメージが同梱するツール群はこのバージョンで決まる。
       - name: イメージ同梱のpyfltrのバージョン
-        if: ${{ matrix.python-version == '3.15' }}
+        if: ${{ matrix.part == 'lint' }}
         id: image
         run: |
           set -euo pipefail
@@ -59,14 +72,14 @@ jobs:
           test -n "$version"
           echo "pyfltr-version=${version}" >> "$GITHUB_OUTPUT"
 
-      # キャッシュなしの計測（2026年11月、pyfltr 3.27.0のイメージ）では、全検査のジョブが/cacheへ加えるのは
+      # キャッシュなしの計測（2026年11月、pyfltr 3.27.0のイメージ）では、静的解析のジョブが/cacheへ加えるのは
       # mise（pyfltr ciのツール導入、約82MB）、pnpm（約129MB）、uv（プロジェクトの依存、約388MB）で、
       # pytestのみのジョブはmiseを増やさなかった。pnpmとuvの増分はレジストリから短時間で取得でき、
-      # 保存するとイメージ同梱分（数百MB）まで毎回アーカイブし直すため、全検査のジョブの/cache/miseだけを保存する。
+      # 保存するとイメージ同梱分（数百MB）まで毎回アーカイブし直すため、静的解析のジョブの/cache/miseだけを保存する。
       # キーは内容を決める入力（イメージのpyfltrのバージョンと設定）のハッシュとし、restore-keysを置かない。
       # 入力が同じ実行は完全一致で復元して保存を省き、イメージの更新後は新しいキーで同梱ツールから作り直す。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ matrix.python-version == '3.15' }}
+        if: ${{ matrix.part == 'lint' }}
         with:
           path: /cache/mise
           key: pyfltr-mise-${{ runner.os }}-${{ steps.image.outputs.pyfltr-version }}-${{ hashFiles('pyproject.toml', 'mise.toml') }}
@@ -74,13 +87,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-groups --all-extras
 
-      # 静的解析は基準とする1つのPythonバージョンだけで実行し、他のPythonバージョンはpytestで実行時互換性だけを検証する。
-      - name: Test with pyfltr（全検査）
-        if: ${{ matrix.python-version == '3.15' }}
-        run: pyfltr ci --enable=pylint --output-format=github-annotations
+      - name: Test with pyfltr（pytest以外）
+        if: ${{ matrix.part == 'lint' }}
+        run: pyfltr ci --enable=pylint --disable=pytest --output-format=github-annotations
 
       - name: Test with pyfltr（pytestのみ）
-        if: ${{ matrix.python-version != '3.15' }}
+        if: ${{ matrix.part == 'pytest' }}
         run: pyfltr ci --commands=pytest --output-format=github-annotations
 
   # Windowsでの実行時の互換性を検証する。containerを使えないためtestジョブとは分け、
@@ -92,6 +104,11 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # GitHubのキャッシュは使わない。Windowsでは、復元の方が依存の取り直しより遅い。
+          enable-cache: false
+          # キャッシュを使わない時のsetup-uvは置き場所を設定しないため、展開の速い作業用のドライブを明示する。
+          cache-local-path: ${{ runner.temp }}/setup-uv-cache
 
       - name: Install dependencies
         run: uv sync --all-groups --all-extras
