@@ -145,7 +145,7 @@ def get_next_url() -> str:
     return pytilpack.web.build_next_url(
         quart.request.script_root,
         quart.request.path,
-        quart.request.query_string.decode("utf-8"),
+        quart.request.query_string.decode("utf-8", errors="replace"),
     )
 
 

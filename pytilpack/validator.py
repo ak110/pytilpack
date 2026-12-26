@@ -65,7 +65,10 @@ def is_email(value: str) -> bool:
 
 
 def is_url(value: str) -> bool:
-    parsed = urllib.parse.urlparse(value)
+    try:
+        parsed = urllib.parse.urlparse(value)
+    except ValueError:
+        return False
     return parsed.scheme in ("http", "https") and bool(parsed.hostname)
 
 

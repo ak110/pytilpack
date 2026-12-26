@@ -24,6 +24,7 @@ def test_hmac_sign_verify() -> None:
     assert not pytilpack.crypto.hmac_verify("tampered", sig, key)
 
     assert not pytilpack.crypto.hmac_verify("hello", sig, "wrong-key")
+    assert not pytilpack.crypto.hmac_verify("d", "é", "k")
 
 
 def test_timestamp_signer() -> None:

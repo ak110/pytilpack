@@ -37,6 +37,7 @@ def test_is_email(value: str, expected: bool) -> None:
         ("ftp://example.com", False),
         ("://example.com", False),
         ("http://", False),
+        ("http://[", False),
         ("http://:80", False),
         ("http://user@", False),
         ("http://user@example.com:80", True),
@@ -113,6 +114,8 @@ def test_check_email_url() -> None:
         pytilpack.validator.check_email("invalid")
     with pytest.raises(ValueError):
         pytilpack.validator.check_url("not-a-url")
+    with pytest.raises(ValueError, match="https://"):
+        pytilpack.validator.check_url("http://[")
 
     pytilpack.validator.check_pattern("abc", r"[a-z]+")
     with pytest.raises(ValueError):

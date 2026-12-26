@@ -13,6 +13,15 @@ import pytilpack.flask
 import pytilpack.flask.misc
 
 
+@pytest.mark.parametrize(("query", "expected"), [(b"a=\xff", "/page?a=\ufffd"), ("a=あ".encode(), "/page?a=あ")])
+def test_get_next_url(query: bytes, expected: str) -> None:
+    app = flask.Flask(__name__)
+    app.add_url_rule("/page", view_func=pytilpack.flask.get_next_url)
+    response = app.test_client().get("/page", environ_overrides={"QUERY_STRING": query.decode("latin-1")})
+    assert response.status_code == 200
+    assert response.get_data(as_text=True) == expected
+
+
 def test_static_url_for(tmp_path: pathlib.Path) -> None:
     static_dir = tmp_path / "static"
     static_dir.mkdir()

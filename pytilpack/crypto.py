@@ -73,8 +73,7 @@ def hmac_sign(data: str | bytes, key: str | bytes) -> str:
 
 
 def hmac_verify(data: str | bytes, signature: str, key: str | bytes) -> bool:
-    expected = hmac_sign(data, key)
-    return hmac.compare_digest(expected, signature)
+    return signature.isascii() and hmac.compare_digest(hmac_sign(data, key), signature)
 
 
 def _encode_payload(data: str | bytes | dict) -> tuple[int, bytes]:

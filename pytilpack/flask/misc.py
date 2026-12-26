@@ -60,7 +60,7 @@ def get_next_url() -> str:
     return pytilpack.web.build_next_url(
         flask.request.script_root,
         flask.request.path,
-        flask.request.query_string.decode("utf-8"),
+        flask.request.query_string.decode("utf-8", errors="replace"),
     )
 
 

@@ -11,6 +11,22 @@ import pytilpack.quart
 import pytilpack.quart.misc
 
 
+@pytest.mark.parametrize(("query", "expected"), [(b"a=\xff", "/page?a=\ufffd"), ("a=あ".encode(), "/page?a=あ")])
+@pytest.mark.asyncio
+async def test_get_next_url(query: bytes, expected: str) -> None:
+    app = quart.Quart(__name__)
+
+    @app.get("/page")
+    async def page() -> str:
+        # pyfltr: allow-comment Quartはルーティング時にもUTF-8でデコードするため、ビューで入力を設定する。
+        quart.request.query_string = query
+        return pytilpack.quart.get_next_url()
+
+    response = await app.test_client().get("/page")
+    assert response.status_code == 200
+    assert await response.get_data(as_text=True) == expected
+
+
 @pytest.mark.asyncio
 async def test_run_sync():
 
