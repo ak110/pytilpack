@@ -11,6 +11,9 @@ class Backoff:
     max_delay: float
     max_jitter: float
 
+    def __post_init__(self) -> None:
+        self.delay = min(self.delay, self.max_delay)
+
     def wait(self, retry_after: float | None) -> float:
         return retry_after if retry_after is not None else self.delay * random.uniform(1.0, 1.0 + self.max_jitter)
 

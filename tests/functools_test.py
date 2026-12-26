@@ -389,3 +389,16 @@ def test_retry_accepts_one_shot_iterators(override: bool) -> None:
     with pytest.raises(NotImplementedError):
         f(**kwargs)
     assert calls == 2
+
+
+def test_retry_first_delay_is_limited_by_max_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    delays: list[float] = []
+    monkeypatch.setattr(pytilpack.functools, "time", types.SimpleNamespace(sleep=delays.append))
+
+    @pytilpack.functools.retry(max_retries=2, initial_delay=10, max_jitter=0)
+    def f(**_: typing.Any) -> None:
+        raise RuntimeError("test")
+
+    with pytest.raises(RuntimeError):
+        f(retry=pytilpack.functools.Retry(max_delay=5))
+    assert delays == [5, 5]

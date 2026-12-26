@@ -219,10 +219,17 @@
       while (this.length < length) {
         if (!(await this.fill())) throw new TransportError("message truncated");
       }
-      const joined = concat(...this.parts);
-      this.parts = joined.length > length ? [joined.subarray(length)] : [];
       this.length -= length;
-      return joined.slice(0, length);
+      const pieces = [];
+      for (let rest = length; rest > 0; ) {
+        const part = this.parts[0];
+        const piece = part.subarray(0, rest);
+        pieces.push(piece);
+        rest -= piece.length;
+        if (piece.length === part.length) this.parts.shift();
+        else this.parts[0] = part.subarray(piece.length);
+      }
+      return concat(...pieces);
     }
 
     async varint() {
@@ -372,14 +379,16 @@
       parts.push(encodeVarint(sealed.length), sealed);
     }
     parts.push(Uint8Array.of(0), await sender.seal(FINAL, EMPTY));
+    if (signal && signal.aborted) throw signal.reason;
     const abort = new AbortController();
     const entry = { request, abort };
-    const finish = () => inflight.delete(entry);
+    const onAbort = () => abort.abort();
+    const finish = () => {
+      inflight.delete(entry);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
     abort.signal.addEventListener("abort", finish);
-    if (signal) {
-      if (signal.aborted) abort.abort();
-      else signal.addEventListener("abort", () => abort.abort(), { once: true });
-    }
+    if (signal) signal.addEventListener("abort", onAbort);
     inflight.add(entry);
     if (request.mode === "navigate") void watchNavigation(entry);
     try {
@@ -430,7 +439,6 @@
       if (current.redirect === "error") throw new TransportError("redirect not allowed");
       response.body.cancel().catch(() => {});
       const next = new URL(location, current.url);
-      if (next.origin !== self.location.origin) return { passthrough: next.href };
       const toGet = response.status === 303 || ((response.status === 301 || response.status === 302) && current.method === "POST");
       current = {
         ...current,
@@ -439,6 +447,11 @@
         body: toGet ? null : current.body,
         headers: toGet ? current.headers.filter(([name]) => !name.toLowerCase().startsWith("content-")) : current.headers,
       };
+      if (!shouldHandle(current)) {
+        // pyfltr: allow-comment 版更新の前のWorkerも読むため、passthroughはURLの文字列のまま保つ。
+        const { method, headers, body } = current;
+        return { passthrough: next.href, init: next.origin === self.location.origin ? { method, headers, body } : {} };
+      }
     }
     throw new TransportError("too many redirects");
   }
@@ -480,24 +493,27 @@
     const worker = await updatedWorker();
     if (signal && signal.aborted) throw signal.reason;
     const channel = new MessageChannel();
+    let onAbort;
+    const finish = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
     const reply = new Promise((resolve, reject) => {
       channel.port1.onmessage = (event) => resolve(event.data);
-      if (signal) {
-        signal.addEventListener(
-          "abort",
-          () => {
-            channel.port1.postMessage({ type: ABORT_MESSAGE });
-            reject(signal.reason);
-          },
-          { once: true },
-        );
-      }
+      onAbort = () => {
+        channel.port1.postMessage({ type: ABORT_MESSAGE });
+        reject(signal.reason);
+      };
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
     });
     worker.postMessage({ type: RESEND_MESSAGE, request }, [channel.port2]);
     const data = await reply;
+    if (!data.body) finish();
     if (data.error) throw new TransportError(data.error);
-    if (data.passthrough) return { passthrough: data.passthrough };
-    return { status: data.status, headers: data.headers, body: data.body };
+    if (data.passthrough) return { passthrough: data.passthrough, init: data.init };
+    // pyfltr: allow-comment 本文が届く間の中断も新しいWorkerへ伝えるため、本文が終わってからリスナーを外す。
+    const relay = new TransformStream();
+    data.body.pipeTo(relay.writable).catch(() => {}).finally(finish);
+    return { status: data.status, headers: data.headers, body: relay.readable };
   }
 
   self.addEventListener("message", (event) => {
@@ -514,7 +530,7 @@
           data.request.order = ++requestCount;
           const response = await exchange(data.request, false, abort.signal);
           if (response.passthrough) {
-            port.postMessage({ passthrough: response.passthrough });
+            port.postMessage({ passthrough: response.passthrough, init: response.init });
             return;
           }
           let finish;
@@ -544,8 +560,8 @@
     return !EXCLUDE.some((path) => pathMatches(path, url.pathname));
   }
 
-  function toResponse(response, request) {
-    if (response.passthrough) return fetch(response.passthrough);
+  function toResponse(response, request, signal) {
+    if (response.passthrough) return fetch(response.passthrough, { ...response.init, signal });
     const location = headerValue(response.headers, "location");
     if (REDIRECT_STATUS.has(response.status) && location && (request.mode === "navigate" || request.redirect === "manual")) {
       response.body.cancel().catch(() => {});
@@ -697,7 +713,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         clientId: null,
         order: ++requestCount,
       };
-      return await toResponse(await exchange(data, true, request.signal), data);
+      return await toResponse(await exchange(data, true, request.signal), data, request.signal);
     } catch (error) {
       if (request.signal.aborted) throw request.signal.reason;
       throw new TypeError(`pytilpack transport: encrypted request failed: ${error}`);

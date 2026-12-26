@@ -237,6 +237,50 @@ const transportActions = {
     });
     return {status: response.status, text: await response.text()};
   },
+  async cleanup() {
+    const listeners = new Map();
+    const requests = new Set();
+    const getSignal = Object.getOwnPropertyDescriptor(Request.prototype, "signal").get;
+    Object.defineProperty(Request.prototype, "signal", {configurable: true, get() {
+      const signal = getSignal.call(this);
+      if (!listeners.has(signal)) {
+        const active = new Set();
+        listeners.set(signal, active);
+        const {addEventListener, removeEventListener} = signal;
+        signal.addEventListener = function (type, listener, options) {
+          active.add(listener);
+          addEventListener.call(this, type, listener, options);
+        };
+        signal.removeEventListener = function (type, listener) {
+          active.delete(listener);
+          removeEventListener.call(this, type, listener);
+        };
+      }
+      return signal;
+    }});
+    const add = Set.prototype.add;
+    Set.prototype.add = function (value) {
+      if (value && value.abort instanceof AbortController) add.call(requests, this);
+      return add.call(this, value);
+    };
+    const count = await transportActions.count();
+    const completed = [...listeners.values()].map((active) => active.size);
+    const controller = new AbortController();
+    const generateKey = SubtleCrypto.prototype.generateKey;
+    SubtleCrypto.prototype.generateKey = function (...args) {
+      controller.abort();
+      return generateKey.apply(this, args);
+    };
+    let error = null;
+    try {
+      await self.pytilpackTransport.fetch(transportUrl("api/count"), {method: "POST", signal: controller.signal});
+    } catch (e) {
+      error = e.name;
+    }
+    Object.assign(SubtleCrypto.prototype, {generateKey});
+    Set.prototype.add = add;
+    return {count, completed, error, inflight: [...requests].map((entries) => entries.size)};
+  },
   async abort() {
     const controller = new AbortController();
     const started = Date.now();
@@ -1415,3 +1459,52 @@ async def test_service_worker_script_request_resend_redirect_abort() -> None:
         assert result["error"] == "AbortError", result
         assert result["elapsed"] < 5000
         site.recorder.assert_hidden("MARK-SWT-FORM", "/form", "/result", "/api/count", "/slow-page")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resend", [False, True])
+async def test_transport_fetch_releases_request(resend: bool) -> None:
+    site = _make_site(service_worker_script=_TRANSPORT_FETCH_SCRIPT)
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        await _wait_worker_activated(page)
+        if resend:
+            site.transport.protocol_version = "2"
+        result = await _transport_fetch_in_worker(page, "cleanup")
+        assert result == {"count": {"count": 1}, "completed": [0], "error": "AbortError", "inflight": [0]}
+        assert site.calls["api_count"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resend", [False, True])
+@pytest.mark.parametrize("target", ["/outside", "/app/health/echo"])
+async def test_redirect_to_unhandled_path_uses_plain_request(target: str, resend: bool) -> None:
+    site = _make_site(prefix="/app", exclude_paths=[*_EXCLUDE, "/outside"])
+
+    @site.app.route("/outside", methods=["GET", "POST"])
+    @site.app.route("/health/echo", methods=["GET", "POST"])
+    async def echo() -> dict[str, typing.Any]:
+        body = await quart.request.get_data(as_text=True)
+        return {"method": quart.request.method, "marker": quart.request.headers.get("X-Marker", ""), "body": body}
+
+    @site.app.route("/redirect/<int:status>", methods=["POST"])
+    async def redirect(status: int) -> typing.Any:
+        return quart.redirect(target, status)
+
+    async with _serve(site, "/app"), _browser() as context:
+        page = await _open_established(context, site)
+        for version, status, expected in (
+            ("2", 303, {"method": "GET", "marker": "m", "body": ""}),
+            ("3", 307, {"method": "POST", "marker": "m", "body": "text"}),
+        ):
+            await _wait_worker_activated(page)
+            if resend:
+                site.transport.protocol_version = version
+            result = await page.evaluate(
+                """(status) => fetch(`redirect/${status}`, {method: "POST", headers: {"x-marker": "m"}, body: "text"})
+                    .then((r) => r.json())""",
+                status,
+            )
+            assert result == expected
+        plain = [e.method for e in site.recorder.exchanges if e.path == target]
+        assert plain == ["GET", "POST"]
