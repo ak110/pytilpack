@@ -39,6 +39,7 @@ from pytilpack.sqlalchemy._base import (
     _QueryMixin,
     _ReprMixin,
     _require_instance,
+    _session_log_message,
     _ToDictMixin,
     _UniqueIDMixin,
     _WaitForConnectionState,
@@ -218,12 +219,7 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
         token = cls.session_var.set(session)
         try:
             if name is not None:
-                logger.log(
-                    log_level,
-                    f"セッション開始: {name} session={id(session):x},"
-                    f" thread={threading.get_ident():x},"
-                    f" task={pytilpack.asyncio.get_task_id_hex()}",
-                )
+                logger.log(log_level, _session_log_message("開始", name, session))
         except BaseException:
             await cls.close_session(token)
             raise
@@ -241,12 +237,7 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
         session = cls.session()
         try:
             if name is not None:
-                logger.log(
-                    log_level,
-                    f"セッション終了: {name} session={id(session):x},"
-                    f" thread={threading.get_ident():x},"
-                    f" task={pytilpack.asyncio.get_task_id_hex()}",
-                )
+                logger.log(log_level, _session_log_message("終了", name, session))
         finally:
             try:
                 await asafe_close(session)

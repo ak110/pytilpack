@@ -1,11 +1,13 @@
 __lazy_modules__ = [
     "datetime",
     "logging",
+    "pytilpack.asyncio",
     "secrets",
     "sqlalchemy",
     "sqlalchemy.engine",
     "sqlalchemy.exc",
     "sqlalchemy.sql.base",
+    "threading",
     "time",
     "typing",
 ]
@@ -13,6 +15,7 @@ __lazy_modules__ = [
 import datetime as dt
 import logging
 import secrets
+import threading
 import time
 import typing
 
@@ -20,6 +23,8 @@ import sqlalchemy
 import sqlalchemy.engine
 import sqlalchemy.exc
 import sqlalchemy.sql.base
+
+import pytilpack.asyncio
 
 _SENTINEL = object()
 
@@ -48,6 +53,14 @@ def _engine_kwargs(
     if pool_pre_ping is not None:
         result["pool_pre_ping"] = pool_pre_ping
     return result
+
+
+def _session_log_message(phase: typing.Literal["開始", "終了"], name: str, session: object) -> str:
+    return (
+        f"セッション{phase}: {name} session={id(session):x},"
+        f" thread={threading.get_ident():x},"
+        f" task={pytilpack.asyncio.get_task_id_hex()}"
+    )
 
 
 class _QueryMixin:

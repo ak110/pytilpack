@@ -5,14 +5,12 @@ __lazy_modules__ = [
     "contextvars",
     "functools",
     "logging",
-    "pytilpack.asyncio",
     "pytilpack.paginator",
     "pytilpack.sqlalchemy._base",
     "sqlalchemy",
     "sqlalchemy.engine",
     "sqlalchemy.orm",
     "sqlalchemy.sql.base",
-    "threading",
     "time",
     "typing",
 ]
@@ -23,7 +21,6 @@ import contextlib
 import contextvars
 import functools
 import logging
-import threading
 import time
 import typing
 
@@ -32,7 +29,6 @@ import sqlalchemy.engine
 import sqlalchemy.orm
 import sqlalchemy.sql.base
 
-import pytilpack.asyncio
 import pytilpack.paginator
 from pytilpack.sqlalchemy._base import (
     _count_query,
@@ -43,6 +39,7 @@ from pytilpack.sqlalchemy._base import (
     _QueryMixin,
     _ReprMixin,
     _require_instance,
+    _session_log_message,
     _ToDictMixin,
     _UniqueIDMixin,
     _WaitForConnectionState,
@@ -187,12 +184,7 @@ class SyncMixin(_QueryMixin, _ReprMixin, _ToDictMixin, SyncAsyncBridgeMixin):
         token = cls.session_var.set(session)
         try:
             if name is not None:
-                logger.log(
-                    log_level,
-                    f"セッション開始: {name} session={id(session):x},"
-                    f" thread={threading.get_ident():x},"
-                    f" task={pytilpack.asyncio.get_task_id_hex()}",
-                )
+                logger.log(log_level, _session_log_message("開始", name, session))
         except BaseException:
             cls.close_session(token)
             raise
@@ -207,12 +199,7 @@ class SyncMixin(_QueryMixin, _ReprMixin, _ToDictMixin, SyncAsyncBridgeMixin):
         session = cls.session()
         try:
             if name is not None:
-                logger.log(
-                    log_level,
-                    f"セッション終了: {name} session={id(session):x},"
-                    f" thread={threading.get_ident():x},"
-                    f" task={pytilpack.asyncio.get_task_id_hex()}",
-                )
+                logger.log(log_level, _session_log_message("終了", name, session))
         finally:
             try:
                 safe_close(session)
