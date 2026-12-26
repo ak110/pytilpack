@@ -57,6 +57,7 @@ class ConcurrencyState:
     semaphore: asyncio.Semaphore
     max_concurrency: int
     timeout: float | None
+    active_exhaustions: int = dataclasses.field(default=0, init=False)
 
 
 def set_max_concurrency(app: quart.Quart, max_concurrency: int, timeout: float | None = 3.0) -> None:
@@ -79,6 +80,8 @@ def set_max_concurrency(app: quart.Quart, max_concurrency: int, timeout: float |
         sem = state.semaphore
         to = state.timeout
         try:
+            if state.active_exhaustions:
+                raise TimeoutError
             if to is None:
                 await sem.acquire()
             else:
@@ -119,17 +122,11 @@ def set_max_concurrency(app: quart.Quart, max_concurrency: int, timeout: float |
 @contextlib.asynccontextmanager
 async def exhaust_concurrency(app: quart.Quart):
     state: ConcurrencyState = app.extensions["pytilpack_concurrency"]
-    original_semaphore = state.semaphore
-    original_timeout = state.timeout
-
-    state.semaphore = asyncio.Semaphore(0)
-    state.timeout = 0.01
-
+    state.active_exhaustions += 1
     try:
         yield
     finally:
-        state.semaphore = original_semaphore
-        state.timeout = original_timeout
+        state.active_exhaustions -= 1
 
 
 def run_sync[**P, R](

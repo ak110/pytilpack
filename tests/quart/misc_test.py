@@ -361,3 +361,34 @@ async def test_request_ends_during_exhaust_concurrency(fail: bool) -> None:
             assert (await request).status_code == (500 if fail else 200)
             assert (await client.get("/")).status_code == 503
         assert (await client.get("/")).status_code == 200
+
+
+@pytest.mark.parametrize("first_exit", [0, 1])
+@pytest.mark.asyncio
+async def test_overlapping_exhaust_concurrency(first_exit: int) -> None:
+    app = quart.Quart(__name__)
+    pytilpack.quart.set_max_concurrency(app, 1, timeout=1)
+    entered = [asyncio.Event(), asyncio.Event()]
+    release = [asyncio.Event(), asyncio.Event()]
+
+    @app.route("/")
+    async def index():
+        return "ok"
+
+    async def exhaust(i: int) -> None:
+        async with pytilpack.quart.exhaust_concurrency(app):
+            entered[i].set()
+            await release[i].wait()
+
+    client = app.test_client()
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        tasks = []
+        for i in range(2):
+            tasks.append(group.create_task(exhaust(i)))
+            await entered[i].wait()
+        assert (await client.get("/")).status_code == 503
+        release[first_exit].set()
+        await tasks[first_exit]
+        assert (await client.get("/")).status_code == 503
+        release[1 - first_exit].set()
+    assert (await client.get("/")).status_code == 200
