@@ -1,13 +1,13 @@
-__lazy_modules__ = ["asyncio", "datetime", "functools", "logging", "pytilpack.asyncio", "pytilpack.logging", "time", "typing"]
+__lazy_modules__ = ["asyncio", "datetime", "functools", "inspect", "logging", "pytilpack.logging", "time", "typing"]
 
 import asyncio
 import datetime as dt
 import functools
+import inspect
 import logging
 import time
 import typing
 
-import pytilpack.asyncio
 import pytilpack.logging
 
 CheckerType = typing.Callable[[], typing.Awaitable[None]]
@@ -35,20 +35,31 @@ class HealthCheckResult(typing.TypedDict):
     details: typing.NotRequired[dict[str, HealthCheckDetail]]
 
 
-def make_entry[**P](
+def make_entry[**P, R](
     name: str,
-    func: typing.Callable[P, object],
+    func: (
+        typing.Callable[P, None]
+        | typing.Callable[P, R]
+        | typing.Callable[P, typing.Awaitable[None]]
+        | typing.Callable[P, typing.Awaitable[R]]
+    ),
     /,
     *args: P.args,
     **kwargs: P.kwargs,
 ) -> CheckerEntry:
-    check = pytilpack.asyncio.ensure_async(func)
+    if inspect.iscoroutinefunction(func):
+
+        @functools.wraps(func)
+        async def async_wrapped_func() -> None:
+            await func(*args, **kwargs)
+
+        return (name, async_wrapped_func)
 
     @functools.wraps(func)
-    async def wrapper() -> None:
-        await check(*args, **kwargs)
+    async def sync_wrapper() -> None:
+        await asyncio.to_thread(func, *args, **kwargs)
 
-    return (name, wrapper)
+    return (name, sync_wrapper)
 
 
 async def run(

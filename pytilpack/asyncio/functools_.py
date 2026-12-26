@@ -19,15 +19,8 @@ def ensure_async[**P, R](
 ) -> typing.Callable[P, typing.Awaitable[R]]:
     if inspect.iscoroutinefunction(func):
         return typing.cast(typing.Callable[P, typing.Awaitable[R]], func)
-
-    @functools.wraps(func)
-    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        result = await asyncio.to_thread(func, *args, **kwargs)
-        if inspect.isawaitable(result):
-            return await result
-        return result
-
-    return wrapper
+    else:
+        return run_sync(typing.cast(typing.Callable[P, R], func))
 
 
 def run_sync[**P, R](
