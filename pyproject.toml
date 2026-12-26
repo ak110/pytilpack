@@ -243,6 +243,7 @@ line-length = 128
 
 [tool.ruff.lint]
 # https://docs.astral.sh/ruff/linter/#rule-selection
+ignore = ["E501"]
 select = [
     # pycodestyle
     "E",
