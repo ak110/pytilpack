@@ -332,6 +332,42 @@ async def test_referer_from_envelope_only(inner_headers: list, expected: str | N
     assert json.loads(inner.content)["referer"] == expected
 
 
+@pytest.mark.parametrize(("outer", "inner"), [(True, False), (True, True), (False, True)])
+@pytest.mark.asyncio
+async def test_proxy_headers(outer: bool, inner: bool) -> None:
+    app, _, _ = _make_app(proxy_headers=["X-Auth-User"])
+    app.asgi_app = pytilpack.quart.ProxyFix(app)  # type: ignore[method-assign]
+    trusted = {
+        "X-Forwarded-User": "alice",
+        "X-Forwarded-For": "203.0.113.5",
+        "X-Real-IP": "203.0.113.5",
+        "Forwarded": "for=203.0.113.5",
+        "X-Auth-User": "alice",
+    }
+    outer_headers: dict[str, str] = {**trusted, "X-Identity": "alice"} if outer else {}
+    ordinary = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer test",
+        "X-Requested-With": "fetch",
+        "Accept": "text/markdown",
+    }
+
+    @app.get("/headers")
+    async def headers():
+        return {name: quart.request.headers.getlist(name) for name in trusted | ordinary | outer_headers}
+
+    fields = [(name.encode(), value.encode()) for name, value in ordinary.items()]
+    if inner:
+        fields.extend((name.swapcase().encode(), b"admin") for name in trusted | outer_headers)
+    config = await (await app.test_client().get("/__transport/config")).get_json()
+    encapsulator, response = await _post_encrypted(
+        app, config, _request(b"/headers", headers=fields), outer_headers={"Accept": "*/*", **outer_headers}
+    )
+    result = bhttp.decode_response(_open_response(encapsulator, typing.cast(bytes, await response.get_data())))
+    expected: dict[str, list[str]] = {name: [] for name in trusted}
+    assert json.loads(result.content) == expected | {name: [value] for name, value in (outer_headers | ordinary).items()}
+
+
 @pytest.mark.asyncio
 async def test_rejects_without_calling_app() -> None:
     app, _, calls = _make_app()

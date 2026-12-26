@@ -69,7 +69,17 @@ _OUTER_ONLY_HEADERS = frozenset(
     }
 )
 _INNER_IGNORED_HEADERS = frozenset(
-    {b"cookie", b"host", b"content-length", b"transfer-encoding", b"accept-encoding", b"connection", b"keep-alive"}
+    {
+        b"cookie",
+        b"host",
+        b"content-length",
+        b"transfer-encoding",
+        b"accept-encoding",
+        b"connection",
+        b"keep-alive",
+        b"forwarded",
+        b"x-real-ip",
+    }
 )
 _RESPONSE_HOP_HEADERS = frozenset({b"content-length", b"transfer-encoding", b"connection", b"keep-alive"})
 _HTTP_TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
@@ -130,6 +140,7 @@ class EncryptedTransportMiddleware:
         get_secret: collections.abc.Callable[[], str | bytes | None],
         exclude_paths: collections.abc.Iterable[str] = (),
         allow_cross_site_paths: collections.abc.Iterable[str] = (),
+        proxy_headers: collections.abc.Iterable[str] = (),
         service_worker_script: str | None = None,
         service_worker_script_file: str | os.PathLike[str] | None = None,
         uninstall: bool = False,
@@ -142,6 +153,9 @@ class EncryptedTransportMiddleware:
         self.get_secret = get_secret
         self.exclude_paths = tuple(exclude_paths)
         self.allow_cross_site_paths = tuple(allow_cross_site_paths)
+        if isinstance(proxy_headers, str):
+            proxy_headers = (proxy_headers,)
+        self.proxy_headers = frozenset(name.encode("ascii").lower() for name in proxy_headers)
         for name, paths in (
             ("exclude_paths", self.exclude_paths),
             ("allow_cross_site_paths", self.allow_cross_site_paths),
@@ -364,7 +378,7 @@ class EncryptedTransportMiddleware:
         except chunked.FormatError:
             await self._send_text(send, 400, "malformed request\n", "text/plain; charset=utf-8")
             return
-        inner_scope = _inner_scope(scope, inner, root)
+        inner_scope = _inner_scope(scope, inner, root, self.proxy_headers)
         if inner_scope is None:
             await self._send_text(send, 400, "invalid request\n", "text/plain; charset=utf-8")
             return
@@ -467,7 +481,7 @@ def _is_cross_site(scope: Scope) -> bool:
     return site in (b"cross-site", b"same-site")
 
 
-def _inner_scope(scope: Scope, inner: bhttp.Request, root: str) -> Scope | None:
+def _inner_scope(scope: Scope, inner: bhttp.Request, root: str, proxy_headers: frozenset[bytes]) -> Scope | None:
     if not _HTTP_TOKEN.fullmatch(inner.method) or not _REQUEST_TARGET.fullmatch(inner.path):
         return None
     if any(not _HTTP_TOKEN.fullmatch(name) or re.search(rb"[\0\r\n]", value) for name, value in inner.headers):
@@ -477,13 +491,17 @@ def _inner_scope(scope: Scope, inner: bhttp.Request, root: str) -> Scope | None:
     path = urllib.parse.unquote(raw_path)
     if root and not (path == root or path.startswith(root + "/")):
         return None
-    inner_names = {name.lower() for name, _ in inner.headers} - _INNER_IGNORED_HEADERS
-    headers = [
-        (name, value)
-        for name, value in scope["headers"]
-        if name.lower() not in _OUTER_ONLY_HEADERS and name.lower() not in inner_names
-    ]
-    headers += [(name.lower(), value) for name, value in inner.headers if name.lower() not in _INNER_IGNORED_HEADERS]
+    # pyfltr: allow-comment 受付パスのfetchが自動で付けるAccept: */*より、元のリクエストの形式指定を優先する。
+    skip_outer = _OUTER_ONLY_HEADERS
+    if b"accept" not in proxy_headers and any(name.lower() == b"accept" for name, _ in inner.headers):
+        skip_outer = skip_outer | {b"accept"}
+    headers = [(name, value) for name, value in scope["headers"] if name.lower() not in skip_outer]
+    outer_names = {name.lower() for name, _ in headers}
+    ignored = outer_names | _INNER_IGNORED_HEADERS | proxy_headers
+    for name, value in inner.headers:
+        name = name.lower()
+        if name not in ignored and not name.startswith(b"x-forwarded-"):
+            headers.append((name, value))
     method = inner.method.decode("ascii").upper()
     if inner.content or method not in ("GET", "HEAD", "OPTIONS", "DELETE"):
         headers.append((b"content-length", str(len(inner.content)).encode("ascii")))

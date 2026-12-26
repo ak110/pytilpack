@@ -145,6 +145,19 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app)
 app.asgi_app = pytilpack.quart.ProxyFix(app)
 ```
 
+### プロキシが設定するヘッダー
+
+アプリで利用者名や接続元IPを信頼する場合は、必ず信頼するプロキシを経由させ、利用者が送った該当ヘッダーをプロキシで上書きするか削除する。
+`EncryptedTransport`は、`Forwarded`・`X-Forwarded-*`・`X-Real-IP`を受付パスのリクエストからだけアプリへ渡す。
+
+認証プロキシが独自のヘッダーで利用者名を渡す場合は、その名前を`proxy_headers`に指定する。
+例えば次の設定では、プロキシが`X-Auth-User`を削除した場合も、暗号化した中身から同名のヘッダーを渡さない。
+
+```python
+app.asgi_app = pytilpack.quart.EncryptedTransport(app, proxy_headers=["X-Auth-User"])
+app.asgi_app = pytilpack.quart.ProxyFix(app)
+```
+
 ### アプリ独自のService Worker
 
 1つのスコープに登録できるService Workerは1つだけである。
