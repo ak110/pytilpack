@@ -19,6 +19,8 @@ def import_all(
             continue
         import_path = item.parent if item.name == "__init__.py" else item.with_suffix("")
         module_name = ".".join(import_path.relative_to(base_path).parts)
+        if not module_name:
+            continue
         if not quiet and logger.isEnabledFor(logging.DEBUG):
             logger.debug(f"Importing module: {module_name}")
         importlib.import_module(module_name)

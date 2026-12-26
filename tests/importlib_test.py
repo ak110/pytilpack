@@ -7,6 +7,18 @@ import pytest
 import pytilpack.importlib
 
 
+def test_import_all_default_base(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    name = "fixture_" + uuid.uuid4().hex
+    (tmp_path / "__init__.py").touch()
+    (tmp_path / f"{name}.py").write_text("K = 11\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        pytilpack.importlib.import_all(tmp_path)
+        assert sys.modules[name].K == 11
+    finally:
+        sys.modules.pop(name, None)
+
+
 @pytest.mark.parametrize("ignore_test", [True, False])
 def test_import_all(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, ignore_test: bool) -> None:
     name = "fixture_" + uuid.uuid4().hex
