@@ -330,3 +330,34 @@ async def test_run_closes_socket_on_thread_failure(monkeypatch: pytest.MonkeyPat
         async with pytilpack.quart.run(quart.Quart(__name__), host="127.0.0.1", port=0):
             pytest.fail("起動失敗を見落とした")
     assert [sock.fileno() for sock in sockets] == [-1]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.asyncio
+async def test_request_ends_during_exhaust_concurrency(fail: bool) -> None:
+    app = quart.Quart(__name__)
+    pytilpack.quart.set_max_concurrency(app, 1, timeout=1)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    @app.route("/first")
+    async def first():
+        started.set()
+        await release.wait()
+        if fail:
+            raise ValueError("first")
+        return "ok"
+
+    @app.route("/")
+    async def index():
+        return "ok"
+
+    client = app.test_client()
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        request = group.create_task(client.get("/first"))
+        await started.wait()
+        async with pytilpack.quart.exhaust_concurrency(app):
+            release.set()
+            assert (await request).status_code == (500 if fail else 200)
+            assert (await client.get("/")).status_code == 503
+        assert (await client.get("/")).status_code == 200

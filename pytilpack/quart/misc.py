@@ -102,14 +102,14 @@ def set_max_concurrency(app: quart.Quart, max_concurrency: int, timeout: float |
         # いずれの経路でも、この時点では未取得状態が保証されるため保護は不要。
 
         try:
-            quart.g.quart__concurrency_token = True
+            quart.g.quart__concurrency_token = sem
         except BaseException:
             sem.release()
             raise
 
     async def _release(_: typing.Any) -> None:
         if hasattr(quart.g, "quart__concurrency_token"):
-            state.semaphore.release()
+            quart.g.quart__concurrency_token.release()
             del quart.g.quart__concurrency_token
 
     app.before_request(_acquire)
