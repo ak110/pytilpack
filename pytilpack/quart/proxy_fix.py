@@ -84,10 +84,10 @@ class ProxyFix:
             if forwarded_port and forwarded_port.isdigit():
                 port_int = int(forwarded_port)
                 orig_server = scope.get("server") or (None, None)
-                orig_host = orig_server[0] or _split_host_port(_get_host(headers))[0]
-                if orig_host:
-                    scope["server"] = (orig_host, port_int)
-                    url_host = f"[{orig_host}]" if ":" in orig_host else orig_host
+                host = _split_host_port(_get_host(headers))[0] or orig_server[0]
+                if host:
+                    scope["server"] = (host, port_int)
+                    url_host = f"[{host}]" if ":" in host else host
                     headers = _replace_host(headers, f"{url_host}:{port_int}")
 
             forwarded_prefix = self._get_trusted_value(b"x-forwarded-prefix", headers, self._x_prefix)

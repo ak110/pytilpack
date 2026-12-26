@@ -324,6 +324,12 @@ async def test_quoted_prefix_across_header_lines(hops: int, expected: str) -> No
         (("localhost", 5000), {b"x-forwarded-host": b"example.com:8443"}, ("example.com", 8443), [b"example.com:8443"]),
         (None, {b"x-forwarded-host": b"[::1]:8443", b"x-forwarded-port": b"443"}, ("::1", 443), [b"[::1]:443"]),
         (("::1", 5000), {b"x-forwarded-port": b"443"}, ("::1", 443), [b"[::1]:443"]),
+        (
+            ("127.0.0.1", 5000),
+            {b"host": b"example.com", b"x-forwarded-port": b"443"},
+            ("example.com", 443),
+            [b"example.com:443"],
+        ),
         (None, {b"host": b"example.com:5000", b"x-forwarded-port": b"443"}, ("example.com", 443), [b"example.com:443"]),
         (None, {b"host": b"[::1]:5000", b"x-forwarded-port": b"443"}, ("::1", 443), [b"[::1]:443"]),
         (None, {b"x-forwarded-port": b"443"}, None, []),
