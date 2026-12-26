@@ -16,7 +16,7 @@ class DataURL:
         if self.encoding == "base64":
             return create(self.mime_type, self.data)
         else:
-            encoded_data = urllib.parse.quote(self.data.decode("utf-8"))
+            encoded_data = urllib.parse.quote_from_bytes(self.data)
             return f"data:{self.mime_type},{encoded_data}"
 
 
@@ -39,11 +39,11 @@ def parse(data_url: str) -> DataURL:
     if prefix.endswith(";base64"):
         mime_type = prefix.removesuffix(";base64")
         encoding = "base64"
-        data = base64.b64decode(content)
+        data = base64.b64decode(urllib.parse.unquote(content))
     else:
         mime_type = prefix
         encoding = "plain"
-        data = urllib.parse.unquote(content).encode("utf-8")
+        data = urllib.parse.unquote_to_bytes(content)
     if mime_type == "":
         mime_type = "text/plain"
     return DataURL(mime_type=mime_type, encoding=encoding, data=data)
@@ -52,6 +52,5 @@ def parse(data_url: str) -> DataURL:
 def get_base64_data(data_url: str) -> str:
     header, body = data_url.split(",", 1)
     if header.endswith(";base64"):
-        return body
-    decoded = urllib.parse.unquote(body).encode("utf-8")
-    return base64.b64encode(decoded).decode("ascii")
+        return urllib.parse.unquote(body)
+    return base64.b64encode(urllib.parse.unquote_to_bytes(body)).decode("ascii")
