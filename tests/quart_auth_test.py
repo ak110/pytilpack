@@ -198,6 +198,16 @@ async def test_logout_clears_user_in_same_request(app: quart.Quart) -> None:
 
 
 @pytest.mark.asyncio
+async def test_logout_with_async_loader_allows_sync_current_user(app_async: quart.Quart) -> None:
+    async with app_async.test_request_context("/"):
+        pytilpack.quart_auth.login_user("user1")
+        assert (await pytilpack.quart_auth.acurrent_user()).is_authenticated
+        pytilpack.quart_auth.logout_user()
+        with pytest.warns(DeprecationWarning):
+            assert not pytilpack.quart_auth.current_user().is_authenticated
+
+
+@pytest.mark.asyncio
 async def test_admin_only(client: quart.typing.TestClientProtocol) -> None:
     response = await client.get("/admin")
     assert response.status_code == 401
