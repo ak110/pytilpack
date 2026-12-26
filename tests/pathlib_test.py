@@ -136,6 +136,23 @@ def test_get_size(tmp_path: pathlib.Path) -> None:
     assert pytilpack.pathlib.get_size(tmp_path / "not_exist") == 0
 
 
+def test_get_size_does_not_follow_links(tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture) -> None:
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (root / "file").write_text("test")
+    (outside / "file").write_text("outside")
+    _symlink_or_skip(root / "file_link", root / "file")
+    _symlink_or_skip(root / "dir_link", outside, target_is_directory=True)
+    _symlink_or_skip(root / "cycle", root, target_is_directory=True)
+    _symlink_or_skip(tmp_path / "root_link", root, target_is_directory=True)
+
+    assert pytilpack.pathlib.get_size(root) == 4
+    assert pytilpack.pathlib.get_size(tmp_path / "root_link") == 4
+    assert not caplog.records
+
+
 def test_delete_empty_dirs(tmp_path: pathlib.Path) -> None:
     (tmp_path / "empty1").mkdir()
     (tmp_path / "empty2").mkdir()
@@ -463,3 +480,41 @@ def test_sync_replaces_junction_without_touching_target(tmp_path: pathlib.Path, 
     assert not (dst / "a").is_junction()
     assert (dst / "a" / "x").read_text() == "x"
     assert (dst / "real").exists() is not delete
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="ジャンクションはWindowsだけで作れるため")
+@pytest.mark.parametrize("top_link", [False, True])
+def test_walk_does_not_follow_junction(tmp_path: pathlib.Path, top_link: bool) -> None:
+    import _winapi  # pylint: disable=import-outside-toplevel,import-error
+
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    (outside / "empty").mkdir(parents=True)
+    (outside / "old.txt").write_text("old")
+    junction = root / "junction"
+    _winapi.CreateJunction(str(outside), str(junction))  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+    assert pytilpack.pathlib.get_size(root) == 0
+    target = junction if top_link else root
+    pytilpack.pathlib.delete_empty_dirs(target, keep_root=False)
+    pytilpack.pathlib.delete_old_files(target, dt.datetime(2100, 1, 1), keep_root_empty_dir=False)
+
+    assert (outside / "empty").is_dir()
+    assert (outside / "old.txt").read_text() == "old"
+    assert junction.is_junction()
+
+
+@pytest.mark.parametrize("tz", [None, dt.UTC, dt.timezone(dt.timedelta(hours=9)), dt.timezone(dt.timedelta(hours=-8))])
+def test_delete_old_files_timezone(tmp_path: pathlib.Path, tz: dt.tzinfo | None) -> None:
+    before = dt.datetime(2020, 1, 1, 12, tzinfo=dt.UTC)
+    for name, minutes in (("old", -1), ("new", 1)):
+        path = tmp_path / name
+        path.write_text(name)
+        timestamp = (before + dt.timedelta(minutes=minutes)).timestamp()
+        os.utime(path, (timestamp, timestamp))
+
+    local = before.astimezone(tz)
+    pytilpack.pathlib.delete_old_files(tmp_path, local.replace(tzinfo=None) if tz is None else local)
+
+    assert [path.name for path in tmp_path.iterdir()] == ["new"]

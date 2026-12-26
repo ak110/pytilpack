@@ -172,7 +172,8 @@ def get_size(path: str | pathlib.Path) -> int:
             total_size: int = 0
             try:
                 for child in path.iterdir():
-                    total_size += get_size(child)
+                    if not _is_link(child):
+                        total_size += get_size(child)
             except Exception:
                 logger.warning(f"ディレクトリサイズ取得失敗: {path}。取得済みの分だけを合計して処理を続ける", exc_info=True)
             return total_size
@@ -185,7 +186,7 @@ def get_size(path: str | pathlib.Path) -> int:
 
 def delete_empty_dirs(path: str | pathlib.Path, keep_root: bool = True) -> None:
     path = pathlib.Path(path)
-    if path.is_symlink() or not path.is_dir():
+    if _is_link(path) or not path.is_dir():
         return
 
     for item in list(path.iterdir()):
@@ -298,14 +299,14 @@ def delete_old_files(
     keep_root_empty_dir: bool = True,
 ) -> None:
     path = pathlib.Path(path)
-    if path.is_symlink() and path.is_dir():
+    if _is_link(path) and path.is_dir():
         return
     if not path.exists():
         return
 
     if path.is_file():
         try:
-            mtime = dt.datetime.fromtimestamp(path.stat().st_mtime)
+            mtime = dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.UTC if before.tzinfo is not None else None)
             if mtime < before:
                 logger.info(f"削除: {path}")
                 path.unlink()
