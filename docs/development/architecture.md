@@ -15,10 +15,10 @@ description: pytilpackのモジュールの構成と依存、公開APIの方針�
 コアの`pytilpack.datetime`が名前で指定したタイムゾーン（UTCを含む）を使うため、OSにタイムゾーンデータが無いWindowsに限り`tzdata`を導入する。
 
 コア依存のバージョン指定には原則上限を設けない。上流のメジャー更新を利用者が選べる状態を保ち、上限が放置されることを防ぐ。
-上流の更新でimportが失敗した場合は、その時点で追随する。
+上流の更新でインポートが失敗した場合は、その時点で追随する。
 依存更新の担当者が実機実行・公式移行資料・公式セキュリティ情報で、対象のメジャーバージョンに次のいずれかを確認した場合だけ上限を設ける。
 
-- import失敗や、それに起因する要求機能の不成立
+- インポート失敗や、それに起因する要求機能の不成立
 - 既存APIの非互換変更
 - 未修正の脆弱性など、採用を維持できない事由
 
@@ -34,31 +34,31 @@ description: pytilpackのモジュールの構成と依存、公開APIの方針�
 分類はモジュールの主な用途で1つに決める。
 `all`は他の全extraの直接依存の和集合を持ち、`sqlalchemy[asyncio]`のような依存先のextraも保持する。
 
-### 依存の向きとimport
+### 依存の向きとインポート
 
 標準ライブラリやコア依存を使う基盤モジュールを、ライブラリ別・フレームワーク別の支援から利用する。
 同じ処理を公開窓口ごとに写さず、共通の内部実装へ委ねる。同期と非同期のセッション実行や初期化状態はそれぞれが保持する。
 
-importは原則トップレベルに置く。ベースのモジュールが任意extraを要する機能を持つ場合は、その関数内で依存を読み込む。
+インポートは原則トップレベルに置く。ベースのモジュールが任意extraを要する機能を持つ場合は、その関数内で依存を読み込む。
 たとえば`asyncio.io_`のYAML操作は、呼び出す場合だけ`pytilpack.yaml`を読み込む。
 Unix専用依存については後掲のプラットフォーム依存の規則を適用する。
 
-任意extraを要するモジュールをトップレベルでimportする側は、そのextraの直接依存も自分のextraと`all`へ含める。
+任意extraを要するモジュールをトップレベルでインポートする側は、そのextraの直接依存も自分のextraと`all`へ含める。
 
-Python 3.15以降でimport時間を短縮するため、各モジュールは先頭に`__lazy_modules__`を置き、トップレベルでimportするモジュール名を列挙する。
+Python 3.15以降でインポート時間を短縮するため、各モジュールは先頭に`__lazy_modules__`を置き、トップレベルでインポートするモジュール名を列挙する。
 3.15未満では無視されるため、`lazy`構文と異なり対応する最小バージョンを変えずに使える。
-列挙しないのは次のimportに限る。
+列挙しないのは次のインポートに限る。
 
-- 名前を参照しない副作用目的のimport、`from __future__`、`*`によるimport
-- CLIのサブコマンドがextras未導入の判定に使うimport（`pytilpack.cli.babel`の`babel`、`pytilpack.cli.wait_for_db_connection`の`pytilpack.sqlalchemy`）。`pytilpack.cli.main`は登録時の`ImportError`で未導入を判定するため、遅延すると`--help`の「未インストール」表示が失われる
-- `typing.TYPE_CHECKING`の内側に置く型チェック専用のimport。実行時には読み込まれないため遅延の対象にならない
+- 名前を参照しない副作用目的のインポート、`from __future__`、`*`によるインポート
+- CLIのサブコマンドがextras未導入の判定に使うインポート（`pytilpack.cli.babel`の`babel`、`pytilpack.cli.wait_for_db_connection`の`pytilpack.sqlalchemy`）。`pytilpack.cli.main`は登録時の`ImportError`で未導入を判定するため、遅延すると`--help`の「未インストール」表示が失われる
+- `typing.TYPE_CHECKING`の内側に置く型チェック専用のインポート。実行時には読み込まれないため遅延の対象にならない
 
-`__lazy_modules__`へ列挙していないimportはRuffのTID254が報告する。`pyproject.toml`で`require-lazy = "all"`を設定し、`__lazy_modules__`を宣言したモジュールで遅延化できるトップレベルのimportが列挙されていなければ失敗する。
-前掲の例外のうちCLIのextras判定と型チェック専用のimportは、理由付きの`# noqa: TID254`で行単位に除外する。
-宣言の無いファイル、関数内・クラス内・`try`配下のimport、`from __future__`、`*`によるimportはTID254の対象外のため、宣言自体の削除はTID254では検出できない。
+`__lazy_modules__`へ列挙していないインポートはRuffのTID254が報告する。`pyproject.toml`で`require-lazy = "all"`を設定し、`__lazy_modules__`を宣言したモジュールで遅延化できるトップレベルのインポートが列挙されていなければ失敗する。
+前掲の例外のうちCLIのextras判定と型チェック専用のインポートは、理由付きの`# noqa: TID254`で行単位に除外する。
+宣言の無いファイル、関数内・クラス内・`try`配下のインポート、`from __future__`、`*`によるインポートはTID254の対象外のため、宣言自体の削除はTID254では検出できない。
 
 モジュール定義時に評価する箇所（基底クラス、デコレーター、型エイリアスの代入など）で使う依存は列挙しても読み込み時に解決されるため、短縮は依存を関数内でだけ使うモジュールで得られる。
-列挙したextraの依存が欠けている場合、3.15以降は`ImportError`がimport時ではなく最初の利用時に発生する。
+列挙したextraの依存が欠けている場合、3.15以降は`ImportError`がインポート時ではなく最初の利用時に発生する。
 
 ### サブパッケージ共通モジュールの依存
 
@@ -70,13 +70,13 @@ Python 3.15以降でimport時間を短縮するため、各モジュールは先
 ## 公開API設計方針
 
 - 各モジュールは対象ライブラリ（`pytilpack.fastapi`・`pytilpack.flask`等）ごとに独立した名前空間を持つ
-- `pytilpack.cli`配下はコマンドラインインターフェースの実装で、パッケージのpublic APIには含めない
+- `pytilpack.cli`配下はコマンドラインインターフェースの実装で、パッケージの公開APIには含めない
 
 同期・非同期を包むデコレーターは、コルーチン関数かどうかを判別して両方に対応する。
 デコレーター以外で非同期版を持つ関数は、同じモジュールに`a`接頭辞の名前で置く。
 `pytilpack.asyncio`は標準ライブラリと他モジュールのI/Oの非同期版を置く。
 既存の`threadinga`は互換のため維持する。
-各サブモジュールの`__all__`には意図して公開する関数・クラスを記載し、importした名前や内部処理を漏らさない。
+各サブモジュールの`__all__`には意図して公開する関数・クラスを記載し、インポートした名前や内部処理を漏らさない。
 
 ### 非推奨と削除
 
@@ -87,7 +87,7 @@ Python 3.15以降でimport時間を短縮するため、各モジュールは先
 ### プラットフォーム依存とファイル権限
 
 `fcntl`などUnix専用モジュールに依存するモジュールは、利用者向けガイドのモジュール一覧でUnix専用であることを案内する。
-他のモジュールから最上位で読み込まず、その機能を使う関数内でimportする。
+他のモジュールから最上位で読み込まず、その機能を使う関数内でインポートする。
 
 umaskによらず厳密な権限が必要なファイルは、`os.open(..., mode=0o600)`などで作成時点から権限を確定する。
 `Path.open`の後に`chmod`する方法は権限変更前に他プロセスが開ける時間窓を持つため使わない。
@@ -103,23 +103,23 @@ umaskによらず厳密な権限が必要なファイルは、`os.open(..., mode
 リポジトリの設定を検証するテストは、この配置規約の対象外とする。
 たとえば`tests/precommit_test.py`は`.pre-commit-config.yaml`の設定を検証する。
 
-### SQLAlchemyのfixture（厳守規定）
+### SQLAlchemyのフィクスチャ（厳守規定）
 
 `SyncMixin`と`AsyncMixin`は各サブクラスのクラス変数で初期化状態を保持し、二重の`init()`を拒否する。
-`AsyncMixin.term()`は呼んだイベントループのengineを`dispose()`して参照を外すが、クラスの初期化状態を戻さない。
+`AsyncMixin.term()`は呼んだイベントループのエンジンを`dispose()`して参照を外すが、クラスの初期化状態を戻さない。
 このため`init()`→`term()`→`init()`は成立しない。
 
-`AsyncMixin`は接続をループをまたいで使わないよう、engineとsessionmakerをイベントループごとに持つ。
-ループの外（`eagerly_init`による`init()`の中など）で作ったengineはスレッドごとに預かり、そのスレッドで最初に使ったループへ引き渡す。
-`run_with_session`は自分で作ったループを閉じる前に、そのループのengineを`dispose()`する。
-ループごとに別のengineになるため、`sqlite+aiosqlite:///:memory:`はループごとに別のDBになる。
-テストのfixtureとテスト本体は同じループで動かす（pytest-asyncioの`asyncio_default_fixture_loop_scope`と`asyncio_default_test_loop_scope`をそろえる）。
+`AsyncMixin`は接続をループをまたいで使わないよう、エンジンとsessionmakerをイベントループごとに持つ。
+ループの外（`eagerly_init`による`init()`の中など）で作ったエンジンはスレッドごとに預かり、そのスレッドで最初に使ったループへ引き渡す。
+`run_with_session`は自分で作ったループを閉じる前に、そのループのエンジンを`dispose()`する。
+ループごとに別のエンジンになるため、`sqlite+aiosqlite:///:memory:`はループごとに別のDBになる。
+テストのフィクスチャとテスト本体は同じループで動かす（pytest-asyncioの`asyncio_default_fixture_loop_scope`と`asyncio_default_test_loop_scope`をそろえる）。
 
-同じサブクラスを複数回のfixture setupで使う場合は、`scope="session"`でワーカーごとに1回だけ初期化する。
-moduleスコープではpytest-xdistの分配によってsetupが繰り返され、2回目の`init()`が失敗する。
-共有engineが残す行の影響を除くため、使用する各テストモジュールは次の2点も守る。
+同じサブクラスを複数回のフィクスチャのセットアップで使う場合は、`scope="session"`でワーカーごとに1回だけ初期化する。
+moduleスコープではpytest-xdistの分配によってセットアップが繰り返され、2回目の`init()`が失敗する。
+共有エンジンが残す行の影響を除くため、使用する各テストモジュールは次の2点も守る。
 
-- functionスコープのautouse fixtureで各テスト前に全テーブルの行を削除する
+- functionスコープの`autouse`フィクスチャで各テスト前に全テーブルの行を削除する
 - 検証をそのテスト自身が挿入した行へ限定し、他テストの残した行で変わる絶対値アサーションを避ける
 
 ### テスト用ローカルポートの割り当て
@@ -147,4 +147,4 @@ APIリファレンスは生成せず、利用者とエージェントはモジ�
 `scripts/check_docs_api.py`は公開モジュール一覧、extra・対象モジュール・直接依存、コア依存、
 `all`の和集合、CLI節、8分類の所属が定義元と一致するか確かめる。
 pre-commitとCIが同じスクリプトを実行し、不一致では所在を示して非0で終了する。
-配布wheelの単独extraでのimportとWebアサーションは`scripts/check_extras_imports.py`が隔離環境で検証する。
+配布wheelの単独extraでのインポートとWebアサーションは`scripts/check_extras_imports.py`が隔離環境で検証する。

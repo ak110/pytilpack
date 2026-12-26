@@ -213,7 +213,7 @@ def test_main_import_error_without_name_reraised(monkeypatch: pytest.MonkeyPatch
 
     def fake(name: str, package: str | None = None):
         if name == "pytilpack.cli.mcp":
-            raise ImportError("判別材料のない import 失敗")
+            raise ImportError("判別材料のないインポート失敗")
         return real_import_module(name, package)
 
     monkeypatch.setattr(pytilpack.cli.main.importlib, "import_module", fake)

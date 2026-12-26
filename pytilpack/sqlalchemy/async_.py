@@ -62,8 +62,8 @@ type _EngineAndSessionmaker = tuple[
 
 
 class _LoopEngines:
-    # pyfltr: allow-comment 接続はループをまたいで使えないため、engineをイベントループごとに持つ。
-    # pyfltr: allow-comment ループの外で作ったengineはスレッドごとに預かり、そのスレッドで最初に使ったループへ引き渡す。
+    # pyfltr: allow-comment 接続はループをまたいで使えないため、エンジンをイベントループごとに持つ。
+    # pyfltr: allow-comment ループの外で作ったエンジンはスレッドごとに預かり、そのスレッドで最初に使ったループへ引き渡す。
     def __init__(self, create: typing.Callable[[], _EngineAndSessionmaker]) -> None:
         self._create = create
         self._lock = threading.Lock()

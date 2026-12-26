@@ -22,7 +22,7 @@ AGENTS.mdが指定する`writing-standards`・`review-standards`と該当するr
 `make setup`を実行するシェルで、あらかじめ`mise`と`uv`を呼び出せるようにする。
 `uv`が未導入の場合は、[uvの公式インストール手順](https://docs.astral.sh/uv/getting-started/installation/)から利用するOSの手順を選ぶ。
 
-1. 本リポジトリをcloneする
+1. 本リポジトリをクローンする
 2. 以下を順に実行する
 
     ```bash
@@ -53,7 +53,7 @@ pytestでは変更影響選択（`pytest-impact-selection`）を有効にして�
 `run <path>` は指定したパスの範囲の中だけで選び、履歴が示しても範囲外のテストは足さない。
 パスを指定する時は、利用側のテストも自分で列挙して渡す。
 履歴が無い場合と共有設定・`conftest.py`を変えた場合は、従来の選定か全件へ戻る。
-CIは各pushの全件を実行し、選択は手元の検証だけに使う。
+CIは各プッシュの全件を実行し、選択は手元の検証だけに使う。
 
 ## サプライチェーン攻撃対策
 
@@ -184,7 +184,7 @@ Cairoの無い環境（Windowsなど）でも、`make docs`と`uv run --frozen m
 1. 対応する実装とテストを、[アーキテクチャ](architecture.md)の「テスト規約」に従って追加する
 2. 任意依存を使う場合は`pyproject.toml`のextraと`all`へ直接依存を宣言し、`scripts/check_extras_imports.py`の`EXTRA_MODULES`へ対応するモジュールを加える
 3. `docs/guide/index.md`のextra表とモジュール分類を更新し、プラットフォームなどの利用上の重要な制約があれば添える。CLIは`_SUBCOMMANDS`と`docs/guide/cli.md`へ加える
-4. `uv run --frozen python scripts/check_docs_api.py`で対応情報と定義元の一致を確かめる。`uv build --wheel --out-dir <空の出力ディレクトリ>`でwheelを作成する。生成されたwheelのパスを`uv run --frozen python scripts/check_extras_imports.py <wheelのパス>`へ渡して単独extraのimportを確かめる
+4. `uv run --frozen python scripts/check_docs_api.py`で対応情報と定義元の一致を確かめる。`uv build --wheel --out-dir <空の出力ディレクトリ>`でwheelを作成する。生成されたwheelのパスを`uv run --frozen python scripts/check_extras_imports.py <wheelのパス>`へ渡して単独extraのインポートを確かめる
 5. 「開発コマンド」の起動例で、変更箇所と関連するテストを指定して検証する。文書は `uv run --frozen mkdocs build --strict` で確認する
 
 対応情報の不足・過剰・分類の不一致では、pre-commitとCIが失敗して所在を表示する。
@@ -202,12 +202,12 @@ Workflowに `release.yaml`、Environmentに `pypi` を指定する。初回は[P
 旧配布への登録やAPIトークンは使わない。
 GitHub Releaseの作成・案内の補完は、PyPI上の両ファイルと公開証明の確認後に行う。
 
-公開が一部だけ成功した場合は、元の構築artifactを使える失敗ジョブの再実行を優先する。
-既存ファイルと候補の内容が異なる場合、または既存ファイルの公開証明が確認できない場合は停止する。旧版や別のタグでの公開は行わない。
+公開が一部だけ成功した場合は、元の構築成果物を使える失敗ジョブの再実行を優先する。
+既存ファイルと候補の内容が異なる場合、または既存ファイルの公開証明が確認できない場合は停止する。旧バージョンや別のタグでの公開は行わない。
 利用者としての取得・検証方法は[配布物の来歴を検証する](../guide/index.md)を参照。
 
 通常の公開にはdotfilesの`releaser`コマンドを使う。
-`releaser`はpushとCIの完了を待ち、検収したコミットのSHAを`expected_sha`へ渡して`release.yaml`を起動する。
+`releaser`はプッシュとCIの完了を待ち、検収したコミットのSHAを`expected_sha`へ渡して`release.yaml`を起動する。
 
 ```bash
 releaser patch  # minor・majorも指定できる

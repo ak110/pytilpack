@@ -58,7 +58,7 @@ def test_decode_sjis_backslash_byte_kept_as_single_string(tmp_path: pathlib.Path
 
 
 def test_decode_cp932_failure_falls_back_to_cp437(tmp_path: pathlib.Path) -> None:
-    # 0x81はCP932の有効なlead byteだが、0x39は有効なtrail byte範囲外のためstrict失敗。
+    # 0x81はCP932の有効な先行バイトだが、0x39は有効な後続バイト範囲外のためstrict失敗。
     raw_invalid = b"\x81\x39hi.txt"
     archive = tmp_path / "f.zip"
     _build_zip(archive, [(_RawBytesZipInfo(raw_invalid), b"x")])

@@ -21,7 +21,7 @@ class _HeadersType(typing.Protocol):
         raise NotImplementedError
 
 
-# starlette 1.2.0以降のTestClientはhttpx2を優先してimportし、返すレスポンスの型がhttpx2の導入有無で変わるため、
+# starlette 1.2.0以降のTestClientはhttpx2を優先してインポートし、返すレスポンスの型がhttpx2の導入有無で変わるため、
 # 使う属性だけを構造的に宣言してどちらの環境でも型を成立させる。
 class ResponseType(typing.Protocol):
     @property

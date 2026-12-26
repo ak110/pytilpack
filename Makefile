@@ -1,4 +1,4 @@
-# サプライチェーン攻撃対策としてlockfileを常に尊重する。依存を更新する場合のみ
+# サプライチェーン攻撃対策としてロックファイルを常に尊重する。依存を更新する場合のみ
 # `env --unset=UV_FROZEN` で一時的に無効化する（`UV_FROZEN=` の空文字代入はuvがエラー扱い）。
 export UV_FROZEN := 1
 
@@ -13,13 +13,13 @@ sync:
 	uv sync --all-groups --all-extras --python "$$(cat .python-version)"
 
 # 開発環境のセットアップ
-# --config明示指定はprekのworkspace再帰探索（サブディレクトリの.pre-commit-config.yamlも
+# --config明示指定はprekのワークスペース再帰探索（サブディレクトリの.pre-commit-config.yamlも
 # 実行対象へ含める仕様）を無効化するため（prek 0.4.11で確認）。
 setup: sync
 	mise exec -- prek --config=.pre-commit-config.yaml install
 	git config --local commit.template .gitmessage
 
-# 依存パッケージ・prekのhook・GitHub Actionsのピンを更新する（lintとテストはCIで判定する）
+# 依存パッケージ・prekのフック・GitHub Actionsのピンを更新する（lintとテストはCIで判定する）
 update:
 	env --unset=UV_FROZEN uv sync --upgrade --all-groups --all-extras
 	mise exec -- prek --config=.pre-commit-config.yaml autoupdate

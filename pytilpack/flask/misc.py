@@ -140,6 +140,6 @@ def run(app: flask.Flask, host: str = "localhost", port: int = 5000):
             thread.join(timeout=5.0)
             if thread.is_alive():
                 raise RuntimeError(
-                    "Flaskサーバーの停止に失敗しました。サーバースレッドが5秒以内に終了せずdaemonスレッドとして残っている。"
+                    "Flaskサーバーの停止に失敗しました。サーバースレッドが5秒以内に終了せずデーモンスレッドとして残っている。"
                     "終了しないリクエスト処理が無いかを確かめる"
                 )

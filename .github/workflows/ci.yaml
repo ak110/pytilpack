@@ -17,7 +17,7 @@ concurrency:
 env:
   # 開発モード: DeprecationWarningなどの隠れた問題を早期検出する
   PYTHONDEVMODE: "1"
-  # サプライチェーン攻撃対策: uvがlockfileを常に尊重する
+  # サプライチェーン攻撃対策: uvがロックファイルを常に尊重する
   UV_FROZEN: "1"
 
 jobs:
@@ -47,7 +47,7 @@ jobs:
     env:
       UV_PYTHON: ${{ matrix.python-version }}
       # mise等がGitHub APIを呼び出す際のレート制限（403）回避。
-      # container jobでは明示しないとsecrets.GITHUB_TOKENがコンテナへ渡らない
+      # コンテナジョブでは明示しないとsecrets.GITHUB_TOKENがコンテナへ渡らない
       GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +58,7 @@ jobs:
           set -euo pipefail
           config_dir="$(mktemp -d)"
           trap 'rmdir "$config_dir"' EXIT
-          # UV_FROZENではlockfileの最新性を検査しないため、この検査だけ解除する。
+          # UV_FROZENではロックファイルの最新性を検査しないため、この検査だけ解除する。
           env --unset=UV_FROZEN XDG_CONFIG_HOME="$config_dir" uv lock --check
 
       # キャッシュのキーへ使う、イメージが同梱するpyfltrのバージョン。イメージが同梱するツール群はこのバージョンで決まる。
@@ -95,7 +95,7 @@ jobs:
         if: ${{ matrix.part == 'pytest' }}
         run: pyfltr ci --commands=pytest --output-format=github-annotations
 
-  # Windowsでの実行時の互換性を検証する。containerを使えないためtestジョブとは分け、
+  # Windowsでの実行時の互換性を検証する。コンテナを使えないためtestジョブとは分け、
   # .python-versionが指定するPythonでpytestだけを実行する（静的解析とPythonのバージョン間の互換性はtestジョブが担う）。
   test-windows:
     runs-on: windows-latest
@@ -150,7 +150,7 @@ jobs:
     env:
       UV_PYTHON: "3.13"
       # mise等がGitHub APIを呼び出す際のレート制限（403）回避。
-      # container jobでは明示しないとsecrets.GITHUB_TOKENがコンテナへ渡らない
+      # コンテナジョブでは明示しないとsecrets.GITHUB_TOKENがコンテナへ渡らない
       GITHUB_TOKEN: ${{ github.token }}
     steps:
       # このジョブはmiseのツールを使わず、/cacheへ加えるのはレジストリから短時間で取得できるuvの依存だけのため、
@@ -160,7 +160,7 @@ jobs:
       - name: Build wheel
         run: uv build --wheel
 
-      - name: 各extra単独とallのimport・asserts・CLIを検証
+      - name: 各extra単独とallのインポート・asserts・CLIを検証
         run: |
           set -euo pipefail
           wheel=$(ls dist/pytilpack2-*.whl)

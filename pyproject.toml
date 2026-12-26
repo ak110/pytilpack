@@ -258,13 +258,13 @@ select = [
     "ICN",
     # isort
     "I",
-    # flake8-tidy-imports: __lazy_modules__の列挙漏れを検出する（docs/development/architecture.md「依存の向きとimport」）
+    # flake8-tidy-imports: __lazy_modules__の列挙漏れを検出する（docs/development/architecture.md「依存の向きとインポート」）
     "TID254",
     # flake8-bandit: 危険な構文（exec・pickle・mktemp・シェル経由の実行・文字列で組み立てたSQL・eval）を検出する
     "S102", "S301", "S306", "S307", "S602", "S604", "S605", "S608",
 ]
 [tool.ruff.lint.flake8-tidy-imports]
-# __lazy_modules__を宣言したモジュールで、遅延化できるimportを全て列挙することを求める
+# __lazy_modules__を宣言したモジュールで、遅延化できるインポートを全て列挙することを求める
 require-lazy = "all"
 
 [tool.ruff.lint.per-file-ignores]

@@ -25,7 +25,7 @@
     "flake8: noqa": 1
   },
   "pytilpack/fastapi/asserts.py": {
-    "starlette 1.2.0以降のTestClientはhttpx2を優先してimportし、返すレスポンスの型がhttpx2の導入有無で変わるため、": 1,
+    "starlette 1.2.0以降のTestClientはhttpx2を優先してインポートし、返すレスポンスの型がhttpx2の導入有無で変わるため、": 1,
     "使う属性だけを構造的に宣言してどちらの環境でも型を成立させる。": 1
   },
   "pytilpack/flask/__init__.py": {
@@ -64,7 +64,7 @@
     "- to is not None 経路（asyncio.wait_for 経由）: wait_for がキャンセルされた場合、": 1,
     "CPython の保証により acquire 完了済みであれば内部で release 済み。": 1,
     "Windowsでは拒否の応答まで約2秒かかりタイムアウトするため、最初のアドレスで決まったポートを残りのアドレスでも使う。": 1,
-    "WindowsのSO_REUSEADDRは使用中のポートへの重複bindを許すため、POSIXだけで指定する": 1,
+    "WindowsのSO_REUSEADDRは使用中のポートへの重複バインドを許すため、POSIXだけで指定する": 1,
     "asyncio.CancelledError はここでは捕捉しない。": 1,
     "port=0でアドレスごとにOSへ割り当てを任せるとIPv4とIPv6で別のポートになり、localhostへの接続が待ち受けていない側へ向かう。": 1,
     "いずれの経路でも、この時点では未取得状態が保証されるため保護は不要。": 1,
@@ -108,7 +108,7 @@
     "パスへの書き込みはテキストモードのため、改行はOSの改行文字になる": 1
   },
   "tests/logging_test.py": {
-    "spawnで起動し、親のハンドラやロックを引き継がない独立したwriterとする（Windowsと同じ起動方式）": 1
+    "spawnで起動し、親のハンドラやロックを引き継がない独立した書き込み側とする（Windowsと同じ起動方式）": 1
   },
   "tests/python_test.py": {
     "(無視されてほしいコメント)": 1,
@@ -159,7 +159,7 @@
     "https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody": 1
   },
   "tests/zipfile_test.py": {
-    "0x81はCP932の有効なlead byteだが、0x39は有効なtrail byte範囲外のためstrict失敗。": 1,
+    "0x81はCP932の有効な先行バイトだが、0x39は有効な後続バイト範囲外のためstrict失敗。": 1,
     "WindowsのZipInfoが行う区切り文字の正規化を再現する。": 1
   }
 }

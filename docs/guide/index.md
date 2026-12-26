@@ -6,7 +6,7 @@ description: pytilpackのインストール方法、extrasの一覧、モジュ�
 
 ## インストール
 
-`pytilpack2` はPyPIで指定する配布名で、Pythonのimport名とCLI名は引き続き `pytilpack` である。
+`pytilpack2` はPyPIで指定する配布名で、Pythonのインポート名とCLI名は引き続き `pytilpack` である。
 対象はPython 3.12以上、4.0未満である。
 
 ### 新規の環境に新配布を導入する
@@ -28,8 +28,8 @@ pip install 'pytilpack2[flask]'     # pytilpack.flask 用
 # ...
 ```
 
-Python 3.15以降では、各モジュールは関数内でだけ使う依存ライブラリを最初の利用時まで読み込まない（lazy import）。
-このため必要なextrasが未導入の場合、`ImportError`がモジュールのimport時ではなく該当機能の初回呼び出し時に発生することがある。
+Python 3.15以降では、各モジュールは関数内でだけ使う依存ライブラリを最初の利用時まで読み込まない（遅延インポート）。
+このため必要なextrasが未導入の場合、`ImportError`がモジュールのインポート時ではなく該当機能の初回呼び出し時に発生することがある。
 
 ### 同じ環境をpipで切り替える
 
@@ -60,11 +60,11 @@ SQLiteの標準ドライバ以外は、URIに対応するDBドライバも同じ
 
 ## 配布物の来歴を検証する {#verification}
 
-この節は新配布 `pytilpack2` で公開済みの版が対象であり、旧配布 `pytilpack` の過去版は対象外。
+この節は新配布 `pytilpack2` で公開済みのバージョンが対象であり、旧配布 `pytilpack` の過去のバージョンは対象外。
 
 [PyPIのDownload files](https://pypi.org/project/pytilpack2/#files)から、
-確認したい版のwheelとsdistを取得する。GitHub CLIを `gh auth login` または `GH_TOKEN` で認証し、
-`v1.2.3` を対象版のタグに置き換えて、保存したディレクトリで実行する。
+確認したいバージョンのwheelとsdistを取得する。GitHub CLIを `gh auth login` または `GH_TOKEN` で認証し、
+`v1.2.3` を対象バージョンのタグに置き換えて、保存したディレクトリで実行する。
 
 ```bash
 tag=v1.2.3
@@ -110,7 +110,7 @@ version="${tag#v}"
 
 ## 主な使い方
 
-各モジュールを個別にimportして利用する。
+各モジュールを個別にインポートして利用する。
 
 ```python
 import pytilpack.xxx

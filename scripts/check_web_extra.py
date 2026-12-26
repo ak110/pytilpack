@@ -40,7 +40,7 @@ def main() -> None:
     call("assert_sse", response("data: body\n\n", "text/event-stream"))
     call("assert_response", response("body", "text/plain"))
     assert importlib.util.find_spec("pytest") is None
-    print(f"{extra}: pytestなしのimportと全asserts呼出し成功")
+    print(f"{extra}: pytestなしのインポートと全asserts呼出し成功")
 
 
 if __name__ == "__main__":

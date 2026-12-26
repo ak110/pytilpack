@@ -344,7 +344,7 @@ async def test_thread_local_engine_isolation(tmp_path) -> None:
             try:
                 barrier.wait()
                 assert len(engines) == 2
-                assert engines[0] is not engines[1], "異なるスレッドが同じengineを共有している"
+                assert engines[0] is not engines[1], "異なるスレッドが同じエンジンを共有している"
                 barrier.wait()
             finally:
                 await IsolatedBase.term()
@@ -363,7 +363,7 @@ async def test_thread_local_engine_isolation(tmp_path) -> None:
 
     assert not errors, f"スレッド内でエラーが発生: {errors}"
     assert len(engines) == 2
-    assert engines[0] is not engines[1], "異なるスレッドが同じengineを共有している"
+    assert engines[0] is not engines[1], "異なるスレッドが同じエンジンを共有している"
 
 
 @pytest.mark.asyncio
@@ -377,7 +377,7 @@ async def test_term_resets_engine(tmp_path) -> None:
     engine2 = IsolatedBase.engine()
     await IsolatedBase.term()
 
-    assert id(engine1) != id(engine2), "term()後も同じengineインスタンスが返された"
+    assert id(engine1) != id(engine2), "term()後も同じエンジンインスタンスが返された"
 
 
 @pytest.mark.asyncio
@@ -421,7 +421,7 @@ async def test_same_thread_reuses_engine(tmp_path) -> None:
     try:
         engine1 = IsolatedBase.engine()
         engine2 = IsolatedBase.engine()
-        assert id(engine1) == id(engine2), "同じスレッド内で異なるengineが返された"
+        assert id(engine1) == id(engine2), "同じスレッド内で異なるエンジンが返された"
     finally:
         await IsolatedBase.term()
 

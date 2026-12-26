@@ -5,10 +5,10 @@ import logging
 import pathlib
 import sys
 
-import babel.messages.catalog  # noqa: TID254  # CLIのextras未導入をimport時に判定するため即時に読み込む
-import babel.messages.extract  # noqa: TID254  # CLIのextras未導入をimport時に判定するため即時に読み込む
-import babel.messages.mofile  # noqa: TID254  # CLIのextras未導入をimport時に判定するため即時に読み込む
-import babel.messages.pofile  # noqa: TID254  # CLIのextras未導入をimport時に判定するため即時に読み込む
+import babel.messages.catalog  # noqa: TID254  # CLIのextras未導入をインポート時に判定するため即時に読み込む
+import babel.messages.extract  # noqa: TID254  # CLIのextras未導入をインポート時に判定するため即時に読み込む
+import babel.messages.mofile  # noqa: TID254  # CLIのextras未導入をインポート時に判定するため即時に読み込む
+import babel.messages.pofile  # noqa: TID254  # CLIのextras未導入をインポート時に判定するため即時に読み込む
 
 logger = logging.getLogger(__name__)
 

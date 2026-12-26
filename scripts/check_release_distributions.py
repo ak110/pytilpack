@@ -114,7 +114,7 @@ def _check_pypi_snapshot(expected: dict[str, str], version: str, *, complete: bo
     for file in release["urls"] if release is not None else ():
         filename, digest = file["filename"], file["digests"]["sha256"]
         if filename not in expected or expected[filename] != digest:
-            raise ValueError(f"PyPIの{filename}が公開候補と一致しません。同じ版に異なる配布物は追加しません。")
+            raise ValueError(f"PyPIの{filename}が公開候補と一致しません。同じバージョンに異なる配布物は追加しません。")
         published.add(filename)
 
     unconfirmed = expected.keys() - published if complete else set()

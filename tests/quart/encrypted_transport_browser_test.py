@@ -167,7 +167,7 @@ class _Site:
 
     def update_version_on_next_post(self, version: str) -> None:
         # pyfltr: allow-comment ブラウザは画面遷移の後にService Workerの更新を自動で確かめる。
-        # pyfltr: allow-comment 先に版を変えると、試験が送る前にWorkerが入れ替わることがある。
+        # pyfltr: allow-comment 先にバージョンを変えると、試験が送る前にWorkerが入れ替わることがある。
         def update() -> None:
             self.transport.protocol_version = version
 

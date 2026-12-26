@@ -106,7 +106,7 @@ def test_rmtree_ignore_errors_with_unreadable_subdir(tmp_path: pathlib.Path) -> 
             shutil.rmtree(root)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX固有のsymlink挙動に依存するため")
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX固有のシンボリックリンク挙動に依存するため")
 def test_rmtree_symlink_to_dir(tmp_path: pathlib.Path) -> None:
     target = tmp_path / "target"
     target.mkdir()

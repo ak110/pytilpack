@@ -650,7 +650,7 @@ def _read_generations(log_path: pathlib.Path) -> list[str]:
 def test_multiprocess_file_handler_processes(tmp_path: pathlib.Path) -> None:
     log_path = tmp_path / "shared.log"
     count = 200
-    # spawnで起動し、親のハンドラやロックを引き継がない独立したwriterとする（Windowsと同じ起動方式）
+    # spawnで起動し、親のハンドラやロックを引き継がない独立した書き込み側とする（Windowsと同じ起動方式）
     with concurrent.futures.ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn")) as executor:
         futures = [executor.submit(_write_shared_log, log_path, writer, count) for writer in ("a", "b")]
         for future in futures:

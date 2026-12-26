@@ -10,14 +10,14 @@ Pythonのユーティリティ集。
 
 ## 特徴
 
-- モジュール単位の個別import: 必要なモジュールだけ取り込む
+- モジュール単位の個別インポート: 必要なモジュールだけ取り込む
 - extrasによる依存の最小化: 対象ライブラリごとに追加インストール
 - CLI同梱: `pytilpack`コマンドで各種サブコマンドを提供
 - 主要Pythonライブラリ向けユーティリティ（FastAPI / Flask / Quart / SQLAlchemy / Pydanticなど）
 
 ## インストール
 
-PyPIの配布名は `pytilpack2` で、Pythonのimport名とCLI名は `pytilpack` のまま変わらない。
+PyPIの配布名は `pytilpack2` で、Pythonのインポート名とCLI名は `pytilpack` のまま変わらない。
 
 対象はPython 3.12以上、4.0未満である。
 新規の環境には次のコマンドで導入する。
@@ -34,7 +34,7 @@ extras付きの導入例は `pip install 'pytilpack2[fastapi]'`。
 
 ## 主な使い方
 
-各モジュールを個別にimportして利用する。
+各モジュールを個別にインポートして利用する。
 
 ```python
 import pytilpack.xxx

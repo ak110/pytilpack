@@ -448,7 +448,7 @@
         headers: toGet ? current.headers.filter(([name]) => !name.toLowerCase().startsWith("content-")) : current.headers,
       };
       if (!shouldHandle(current)) {
-        // pyfltr: allow-comment 版更新の前のWorkerも読むため、passthroughはURLの文字列のまま保つ。
+        // pyfltr: allow-comment バージョン更新の前のWorkerも読むため、passthroughはURLの文字列のまま保つ。
         const { method, headers, body } = current;
         return { passthrough: next.href, init: next.origin === self.location.origin ? { method, headers, body } : {} };
       }

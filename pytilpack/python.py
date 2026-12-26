@@ -307,7 +307,7 @@ class SingletonMixin:
         with SingletonMixin._lock:
             if cls in SingletonMixin._initializing:
                 raise RuntimeError(
-                    f"{cls.__name__}の初期化中に同じsingletonが要求されました。初期化の循環参照を解消してください。"
+                    f"{cls.__name__}の初期化中に同じシングルトンが要求されました。初期化の循環参照を解消してください。"
                 )
             if cls not in SingletonMixin._instances:
                 SingletonMixin._initializing.add(cls)

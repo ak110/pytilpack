@@ -96,9 +96,9 @@ Python APIの`pytilpack.htmlrag.fetch_url`とMCPの`fetch_url`ツールも同じ
 | Hugging Faceのファイル表示 | `https://huggingface.co/<repo>/blob/<ref>/<path>`（`/datasets/`・`/spaces/`付きも同じ） | `/raw/`の原文 |
 | Codebergのファイル表示 | `https://codeberg.org/<owner>/<repo>/src/<branch\|commit\|tag>/<ref>/<path>` | `/raw/`の原文 |
 | Qiitaの記事 | `https://qiita.com/<user>/items/<ID>` | 記事のMarkdown原文 |
-| arXivのPDF | `https://arxiv.org/pdf/<ID>`（末尾`.pdf`と版番号を含む） | HTML版の論文本文。HTML版を取得できなければ、概要ページである旨の1行を先頭に付けた概要ページ |
+| arXivのPDF | `https://arxiv.org/pdf/<ID>`（末尾`.pdf`とバージョン番号を含む） | HTML版の論文本文。HTML版を取得できなければ、概要ページである旨の1行を先頭に付けた概要ページ |
 | Blueskyの投稿 | `https://bsky.app/profile/<handle>/post/<rkey>` | 公開APIから、投稿者・日時・本文と返信（深さ・件数に上限あり） |
-| npmのパッケージページ | `https://www.npmjs.com/package/<name>`（`@scope/name`を含む） | レジストリの名前・版・説明と、同じ版のREADMEの原文 |
+| npmのパッケージページ | `https://www.npmjs.com/package/<name>`（`@scope/name`を含む） | レジストリの名前・バージョン・説明と、同じバージョンのREADMEの原文 |
 | crates.ioのクレートページ | `https://crates.io/crates/<name>` | crates.io APIの説明と、最新の安定版のREADME |
 | YouTubeの動画 | `https://www.youtube.com/watch?v=<ID>`、`https://youtu.be/<ID>`、`/shorts/<ID>` | 動画ページに埋め込まれた情報から、タイトル・チャンネル名・概要欄 |
 

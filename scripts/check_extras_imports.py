@@ -33,7 +33,9 @@ _TIMEOUT = 180
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="配布wheelの各extraを単独導入し、importに必要な依存がそろうことを検証する。")
+    parser = argparse.ArgumentParser(
+        description="配布wheelの各extraを単独導入し、インポートに必要な依存がそろうことを検証する。"
+    )
     parser.add_argument("wheel", type=pathlib.Path)
     parser.add_argument("--extra", action="append", default=None, help="検証するextra。省略時はベースと全extra")
     args = parser.parse_args()
@@ -102,7 +104,7 @@ def _check_extra(wheel: pathlib.Path, extra: str, modules: list[str]) -> list[st
     returncode, output = _run(command)
     if returncode:
         messages.append(
-            f"extra {extra or 'ベース'} のimportに失敗しました。下の出力が示す不足モジュールを、"
+            f"extra {extra or 'ベース'} のインポートに失敗しました。下の出力が示す不足モジュールを、"
             "pyproject.tomlの[project.optional-dependencies]（ベースでは[project].dependencies）へ加えるか、"
             "EXTRA_MODULESの対象モジュールを見直す。\n"
             f"{output}",
@@ -116,7 +118,7 @@ def _check_extra(wheel: pathlib.Path, extra: str, modules: list[str]) -> list[st
         if returncode:
             messages.append(
                 f"extra {extra} のpytestなしasserts検証に失敗しました。"
-                f"pytilpack/{extra}/asserts.pyがpytestなしでimport・実行できるよう修正する。"
+                f"pytilpack/{extra}/asserts.pyがpytestなしでインポート・実行できるよう修正する。"
                 f"再現: uv run --no-project python scripts/check_extras_imports.py <wheel> --extra {extra}\n"
                 f"{output}",
             )

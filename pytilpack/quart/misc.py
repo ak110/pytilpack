@@ -194,7 +194,7 @@ def _bind_listen_sockets(host: str, port: int, owner: contextlib.ExitStack) -> l
                 for family, address in addresses:
                     sock = attempt.enter_context(socket.socket(family, socket.SOCK_STREAM))
                     sockets.append(sock)
-                    # WindowsのSO_REUSEADDRは使用中のポートへの重複bindを許すため、POSIXだけで指定する
+                    # WindowsのSO_REUSEADDRは使用中のポートへの重複バインドを許すため、POSIXだけで指定する
                     if os.name == "posix":
                         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     if family == socket.AF_INET6:
@@ -278,6 +278,6 @@ async def run(app: quart.Quart, host: str = "localhost", port: int = 5000):
             await asyncio.to_thread(thread.join, 2.0)
         if thread.is_alive():
             raise RuntimeError(
-                "Quartサーバーの停止に失敗しました。強制終了の要求後もサーバースレッドが終了せずdaemonスレッドとして残っている。"
+                "Quartサーバーの停止に失敗しました。強制終了の要求後もサーバースレッドが終了せずデーモンスレッドとして残っている。"
                 "終了しないリクエスト処理が無いかを確かめる"
             )
