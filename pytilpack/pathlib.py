@@ -1,7 +1,8 @@
-__lazy_modules__ = ["dataclasses", "datetime", "logging", "os", "pathlib", "shutil", "stat", "typing"]
+__lazy_modules__ = ["dataclasses", "datetime", "fnmatch", "logging", "os", "pathlib", "shutil", "stat", "typing"]
 
 import dataclasses
 import datetime as dt
+import fnmatch
 import logging
 import os
 import pathlib
@@ -41,6 +42,18 @@ class _RmtreeStats:
     dirs: int = 0
     total_size: int = 0
     errors: int = 0
+
+
+@dataclasses.dataclass(frozen=True)
+class GlobError:
+    path: pathlib.Path
+    error: OSError
+
+
+@dataclasses.dataclass(frozen=True)
+class GlobResult:
+    files: list[pathlib.Path]
+    errors: list[GlobError]
 
 
 def append_text(path: str | pathlib.Path, data: str, encoding: str = "utf-8", errors: str = "strict") -> None:
@@ -182,6 +195,57 @@ def get_size(path: str | pathlib.Path) -> int:
     except Exception:
         logger.warning(f"ファイル・ディレクトリサイズ取得失敗: {path}。サイズを0として処理を続ける", exc_info=True)
         return 0
+
+
+def glob_files(path: str | pathlib.Path, pattern: str) -> GlobResult:
+    path = pathlib.Path(path)
+    segments = pathlib.PurePath(pattern).parts
+    if not segments or pathlib.PurePath(pattern).anchor or ".." in segments:
+        raise ValueError(f"起点からの相対パターンを「..」を使わずに指定する: {pattern!r}")
+
+    files: list[pathlib.Path] = []
+    errors: list[GlobError] = []
+    # pyfltr: allow-comment 同じディレクトリの一覧と失敗を重ねて記録しないよう、照合中のパターンの位置をまとめて持つ。
+    pending: list[tuple[pathlib.Path, set[int]]] = [(path, {0})]
+    while pending:
+        directory, positions = pending.pop()
+        for position in sorted(positions):
+            while position < len(segments) - 1 and segments[position] == "**":
+                position += 1
+                positions.add(position)
+
+        entries: list[os.DirEntry[str]] = []
+        try:
+            with os.scandir(directory) as iterator:
+                entries.extend(iterator)
+        except OSError as e:
+            errors.append(GlobError(directory, e))
+
+        for entry in entries:
+            child = directory / entry.name
+            try:
+                is_link = entry.is_symlink() or entry.is_junction()
+                matched = {
+                    p
+                    for p in positions
+                    if (
+                        not is_link or p == len(segments) - 1
+                        if segments[p] == "**"
+                        else fnmatch.fnmatch(entry.name, segments[p])
+                    )
+                }
+                if not matched:
+                    continue
+                if entry.is_dir():
+                    following = {p if segments[p] == "**" else p + 1 for p in matched if segments[p] != "**" or not is_link}
+                    following.discard(len(segments))
+                    if following:
+                        pending.append((child, following))
+                elif len(segments) - 1 in matched and entry.is_file():
+                    files.append(child)
+            except OSError as e:
+                errors.append(GlobError(child, e))
+    return GlobResult(files=sorted(files), errors=sorted(errors, key=lambda e: e.path))
 
 
 def delete_empty_dirs(path: str | pathlib.Path, keep_root: bool = True) -> None:

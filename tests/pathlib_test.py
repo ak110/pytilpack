@@ -518,3 +518,83 @@ def test_delete_old_files_timezone(tmp_path: pathlib.Path, tz: dt.tzinfo | None)
     pytilpack.pathlib.delete_old_files(tmp_path, local.replace(tzinfo=None) if tz is None else local)
 
     assert [path.name for path in tmp_path.iterdir()] == ["new"]
+
+
+def _make_glob_tree(root: pathlib.Path) -> None:
+    for name in ("a.txt", "a.md", "x/b.txt", "x/y/c.txt", "x/y/.hidden.txt", "z/d.txt", "dir.txt/e.md"):
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(name)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("*.txt", ["a.txt"]),
+        ("**/*.txt", ["a.txt", "x/b.txt", "x/y/.hidden.txt", "x/y/c.txt", "z/d.txt"]),
+        ("**/**/[bc].txt", ["x/b.txt", "x/y/c.txt"]),
+        ("x/**/*.txt", ["x/b.txt", "x/y/.hidden.txt", "x/y/c.txt"]),
+        ("x/**", ["x/b.txt", "x/y/.hidden.txt", "x/y/c.txt"]),
+        ("**/y/*", ["x/y/.hidden.txt", "x/y/c.txt"]),
+        ("*/?.txt", ["x/b.txt", "z/d.txt"]),
+        ("x/b.txt", ["x/b.txt"]),
+        ("**/*.csv", []),
+        ("missing/*.txt", []),
+    ],
+)
+def test_glob_files(tmp_path: pathlib.Path, pattern: str, expected: list[str]) -> None:
+    _make_glob_tree(tmp_path)
+    result = pytilpack.pathlib.glob_files(str(tmp_path), pattern)
+    assert sorted(path.relative_to(tmp_path).as_posix() for path in result.files) == expected
+    assert not result.errors
+
+
+def test_glob_files_unreadable_directory(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _make_glob_tree(tmp_path)
+    error = PermissionError("読み取り不可")
+    original_scandir = os.scandir
+
+    def scandir(path: typing.Any) -> typing.Any:
+        if pathlib.Path(path) == tmp_path / "x":
+            raise error
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    result = pytilpack.pathlib.glob_files(tmp_path, "**/*.txt")
+    assert result.files == [tmp_path / "a.txt", tmp_path / "z" / "d.txt"]
+    assert result.errors == [pytilpack.pathlib.GlobError(tmp_path / "x", error)]
+
+
+def test_glob_files_invalid_root(tmp_path: pathlib.Path) -> None:
+    missing = tmp_path / "missing"
+    result = pytilpack.pathlib.glob_files(missing, "**/*")
+    assert not result.files
+    assert [e.path for e in result.errors] == [missing]
+    assert isinstance(result.errors[0].error, FileNotFoundError)
+
+    file = tmp_path / "file"
+    file.write_text("x")
+    result = pytilpack.pathlib.glob_files(file, "*")
+    assert not result.files
+    assert [e.path for e in result.errors] == [file]
+
+
+@pytest.mark.parametrize("pattern", ["", ".", "../*.txt", "/etc/*"])
+def test_glob_files_invalid_pattern(tmp_path: pathlib.Path, pattern: str) -> None:
+    with pytest.raises(ValueError, match="相対パターン"):
+        pytilpack.pathlib.glob_files(tmp_path, pattern)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="シンボリックリンクの作成に権限が要る")
+def test_glob_files_symlink(tmp_path: pathlib.Path) -> None:
+    _make_glob_tree(tmp_path)
+    (tmp_path / "x" / "loop").symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "self").symlink_to(tmp_path / "self")
+
+    result = pytilpack.pathlib.glob_files(tmp_path, "**/b.txt")
+    assert result == pytilpack.pathlib.GlobResult(files=[tmp_path / "x" / "b.txt"], errors=[])
+    result = pytilpack.pathlib.glob_files(tmp_path, "x/loop/*.txt")
+    assert result == pytilpack.pathlib.GlobResult(files=[tmp_path / "x" / "loop" / "a.txt"], errors=[])
+    result = pytilpack.pathlib.glob_files(tmp_path, "sel*")
+    assert not result.files
+    assert [e.path for e in result.errors] == [tmp_path / "self"]
