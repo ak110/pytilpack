@@ -1,5 +1,7 @@
 import pathlib
 
+import pytest
+
 import pytilpack.csv
 
 
@@ -36,3 +38,13 @@ def test_read_to_dict_encoding(tmp_path: pathlib.Path) -> None:
 
     result = pytilpack.csv.read_to_dict(path, ["name", "age"], encoding="cp932")
     assert result == [{"name": "田中", "age": "20"}, {"name": "鈴木", "age": "30"}]
+
+
+@pytest.mark.parametrize("newline", ["\r", "\n", "\r\n"])
+@pytest.mark.parametrize("terminator", ["\r", "\n", "\r\n"])
+def test_read_to_dict_newline_in_field(tmp_path: pathlib.Path, newline: str, terminator: str) -> None:
+    path = tmp_path / "test.csv"
+    path.write_bytes(f'"a{newline}b",20{terminator}Bob,30{terminator}'.encode())
+
+    result = pytilpack.csv.read_to_dict(path, ["name", "age"])
+    assert result == [{"name": f"a{newline}b", "age": "20"}, {"name": "Bob", "age": "30"}]

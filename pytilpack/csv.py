@@ -13,7 +13,7 @@ def read_to_dict(
     encoding: str = "utf-8",
 ) -> list[dict[str, typing.Any]]:
     path = pathlib.Path(path)
-    with path.open(encoding=encoding) as f:
+    with path.open(encoding=encoding, newline="") as f:
         reader = csv.DictReader(
             f,
             fieldnames=fieldnames,
