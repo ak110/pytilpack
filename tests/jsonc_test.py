@@ -1,5 +1,6 @@
 import io
 import pathlib
+import tempfile
 
 import pytest
 
@@ -122,3 +123,32 @@ def test_edit_path_error_messages() -> None:
         pytilpack.jsonc.edit('{"a": 1}', {("b",): 2})
     with pytest.raises(IndexError, match="specify an index from -2 to 1"):
         pytilpack.jsonc.edit("[1, 2]", {(2,): 3})
+
+
+@pytest.mark.parametrize("value", ["短", "元の値よりもずっと長い値"])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_edit_file_stream(value: str, encoding: str) -> None:
+    original = '{\n  // 説明\n\n  "x": "元の値です"\n}\n'
+    expected = f'{{\n  // 説明\n\n  "x": "{value}"\n}}\n'
+
+    text = io.StringIO(original)
+    pytilpack.jsonc.edit_file(text, {("x",): value}, encoding=encoding)
+    assert text.getvalue() == expected
+
+    binary = io.BytesIO(original.encode(encoding))
+    pytilpack.jsonc.edit_file(binary, {("x",): value}, encoding=encoding)
+    assert binary.getvalue() == expected.encode(encoding)
+
+    with tempfile.NamedTemporaryFile(mode="w+", encoding=encoding) as f:
+        f.write(original)
+        pytilpack.jsonc.edit_file(f, {("x",): value})
+        f.seek(0)
+        assert f.read() == expected
+
+
+def test_edit_file_stream_keeps_original_on_encode_error() -> None:
+    original = b'{"x": 100}'
+    stream = io.BytesIO(original)
+    with pytest.raises(UnicodeEncodeError):
+        pytilpack.jsonc.edit_file(stream, {("x",): "日"}, encoding="ascii", errors="strict")
+    assert stream.getvalue() == original

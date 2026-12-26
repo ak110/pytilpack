@@ -1,6 +1,7 @@
 import io
 import json
 import pathlib
+import tempfile
 
 import pytest
 
@@ -56,3 +57,22 @@ def test_edit_file(tmp_path: pathlib.Path) -> None:
     p.write_text('{\n  "value": 1\n}\n', encoding="utf-8")
     pytilpack.json.edit_file(p, {("value",): 42})
     assert p.read_text(encoding="utf-8") == '{\n  "value": 42\n}\n'
+
+
+def test_save_binary_temporary_file_encoding() -> None:
+    with tempfile.NamedTemporaryFile(mode="w+b") as f:
+        pytilpack.json.save(f, {"a": "日本語"}, encoding="shift_jis")
+        f.seek(0)
+        assert f.read() == '{"a": "日本語"}\n'.encode("shift_jis")
+
+
+@pytest.mark.parametrize("value,expected", [(1, '{\n  "x": 1\n}\n'), (12345, '{\n  "x": 12345\n}\n')])
+def test_edit_file_stream(value: int, expected: str) -> None:
+    original = '{\n  "x": 100\n}\n'
+    text = io.StringIO(original)
+    pytilpack.json.edit_file(text, {("x",): value})
+    assert text.getvalue() == expected
+
+    binary = io.BytesIO(original.encode("utf-8"))
+    pytilpack.json.edit_file(binary, {("x",): value})
+    assert binary.getvalue() == expected.encode("utf-8")

@@ -30,7 +30,18 @@ def write_text(
         p = pathlib.Path(dest)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding=encoding, errors=errors)
-    elif isinstance(dest, (io.RawIOBase, io.BufferedIOBase)):
+    elif _is_binary_writer(dest):
         typing.cast(typing.IO[bytes], dest).write(text.encode(encoding=encoding, errors=errors))
     else:
         typing.cast(typing.IO[str], dest).write(text)
+
+
+def _is_binary_writer(dest: typing.IO[str] | typing.IO[bytes]) -> bool:
+    if isinstance(dest, (io.RawIOBase, io.BufferedIOBase)):
+        return True
+    # pyfltr: allow-comment: tempfileなどのラッパーは基底クラスで見分けられないため、空文字列を受け取れるかで判定する
+    try:
+        typing.cast(typing.IO[str], dest).write("")
+    except TypeError:
+        return True
+    return False

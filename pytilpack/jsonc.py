@@ -1,7 +1,8 @@
-__lazy_modules__ = ["dataclasses", "json", "pytilpack.io", "re", "typing"]
+__lazy_modules__ = ["dataclasses", "json", "pathlib", "pytilpack.io", "re", "typing"]
 
 import dataclasses
 import json
+import pathlib
 import re
 import typing
 
@@ -83,9 +84,16 @@ def edit_file(
     default: typing.Callable[[typing.Any], typing.Any] | None = None,
     **dumps_kwargs: typing.Any,
 ) -> None:
+    if not isinstance(path, (str, pathlib.Path)):
+        path.seek(0)
     original = pytilpack.io.read_text(path, encoding=encoding, errors=errors)
     updated = edit(original, updates, ensure_ascii=ensure_ascii, default=default, **dumps_kwargs)
-    pytilpack.io.write_text(path, updated, encoding=encoding, errors=errors)
+    if isinstance(path, (str, pathlib.Path)):
+        pytilpack.io.write_text(path, updated, encoding=encoding, errors=errors)
+    else:
+        path.seek(0)
+        pytilpack.io.write_text(path, updated, encoding=encoding, errors=errors)
+        path.truncate()
 
 
 @dataclasses.dataclass

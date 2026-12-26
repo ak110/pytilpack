@@ -1,6 +1,8 @@
 import io
 import os
 import pathlib
+import tempfile
+import typing
 
 import pytest
 
@@ -48,3 +50,16 @@ def test_text_encoding_errors(tmp_path: pathlib.Path) -> None:
     stream = io.BytesIO()
     pytilpack.io.write_text(stream, "a日本語b", encoding="ascii", errors="ignore")
     assert stream.getvalue() == b"ab"
+
+
+@pytest.mark.parametrize("factory", [tempfile.NamedTemporaryFile, tempfile.SpooledTemporaryFile])
+def test_write_text_temporary_file(factory: typing.Callable[..., typing.Any]) -> None:
+    with factory(mode="w+b") as binary:
+        pytilpack.io.write_text(binary, "日本語", encoding="shift_jis")
+        binary.seek(0)
+        assert binary.read() == "日本語".encode("shift_jis")
+
+    with factory(mode="w+", encoding="utf-8") as text:
+        pytilpack.io.write_text(text, "日本語")
+        text.seek(0)
+        assert text.read() == "日本語"
