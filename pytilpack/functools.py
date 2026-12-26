@@ -240,11 +240,6 @@ def aretry[**P, R](
     excludes: typing.Iterable[type[Exception]] | None = None,
     loglevel: int = logging.INFO,
 ) -> typing.Callable[[typing.Callable[P, typing.Awaitable[R]]], typing.Callable[P, typing.Awaitable[R]]]:
-    if includes is None:
-        includes = (Exception,)
-    if excludes is None:
-        excludes = ()
-
     return retry(
         max_retries=max_retries,
         initial_delay=initial_delay,
