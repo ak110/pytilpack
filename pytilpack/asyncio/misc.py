@@ -6,7 +6,10 @@ __all__ = ["get_task_id", "get_task_id_hex"]
 
 
 def get_task_id() -> int | None:
-    task = asyncio.current_task()
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:
+        return None
     return id(task) if task is not None else None
 
 

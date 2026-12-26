@@ -185,13 +185,17 @@ class SyncMixin(_QueryMixin, _ReprMixin, _ToDictMixin, SyncAsyncBridgeMixin):
         # arid: disable
         session = cls.sessionmaker()  # pylint: disable=not-callable
         token = cls.session_var.set(session)
-        if name is not None:
-            logger.log(
-                log_level,
-                f"セッション開始: {name} session={id(session):x},"
-                f" thread={threading.get_ident():x},"
-                f" task={pytilpack.asyncio.get_task_id_hex()}",
-            )
+        try:
+            if name is not None:
+                logger.log(
+                    log_level,
+                    f"セッション開始: {name} session={id(session):x},"
+                    f" thread={threading.get_ident():x},"
+                    f" task={pytilpack.asyncio.get_task_id_hex()}",
+                )
+        except BaseException:
+            cls.close_session(token)
+            raise
         return token
         # arid: enable
 
@@ -201,17 +205,19 @@ class SyncMixin(_QueryMixin, _ReprMixin, _ToDictMixin, SyncAsyncBridgeMixin):
     ) -> None:
         # arid: disable
         session = cls.session()
-        if name is not None:
-            logger.log(
-                log_level,
-                f"セッション終了: {name} session={id(session):x},"
-                f" thread={threading.get_ident():x},"
-                f" task={pytilpack.asyncio.get_task_id_hex()}",
-            )
         try:
-            safe_close(session)
+            if name is not None:
+                logger.log(
+                    log_level,
+                    f"セッション終了: {name} session={id(session):x},"
+                    f" thread={threading.get_ident():x},"
+                    f" task={pytilpack.asyncio.get_task_id_hex()}",
+                )
         finally:
-            cls.session_var.reset(token)
+            try:
+                safe_close(session)
+            finally:
+                cls.session_var.reset(token)
         # arid: enable
 
     # arid: disable

@@ -559,3 +559,21 @@ async def test_await_for_connection_hides_password() -> None:
         await pytilpack.sqlalchemy.await_for_connection("postgresql+asyncpg://user:SECRET@localhost/db", timeout=0)
     assert "SECRET" not in str(error.value)
     assert "localhost/db" in str(error.value)
+
+
+@pytest.mark.parametrize("on_start", [True, False])
+@pytest.mark.asyncio
+async def test_session_log_failure(on_start: bool) -> None:
+    async with Base.session_scope() as outer:
+        with (
+            unittest.mock.patch("pytilpack.sqlalchemy.async_.logger.log", side_effect=ValueError("log")) as log,
+            unittest.mock.patch.object(sqlalchemy.ext.asyncio.AsyncSession, "close", autospec=True) as close,
+            pytest.raises(ValueError, match="log"),
+        ):
+            if not on_start:
+                log.side_effect = [None, ValueError("log")]
+            async with Base.session_scope(name="inner"):
+                assert not on_start
+        close.assert_called_once()
+        assert close.call_args.args[0] is not outer
+        assert Base.session() is outer

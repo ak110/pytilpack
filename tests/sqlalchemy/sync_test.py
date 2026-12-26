@@ -419,3 +419,27 @@ def test_wait_for_connection_hides_password(path: str) -> None:
         pytilpack.sqlalchemy.wait_for_connection(f"postgresql://{path}", timeout=0)
     assert "SECRET" not in str(error.value)
     assert "/missing/db.sqlite3" in str(error.value)
+
+
+def test_named_sync_session() -> None:
+    with Base.session_scope() as outer:
+        with Base.session_scope(name="inner") as inner:
+            assert Base.session() is inner and inner is not outer
+        assert Base.session() is outer
+
+
+@pytest.mark.parametrize("on_start", [True, False])
+def test_session_log_failure(on_start: bool) -> None:
+    with Base.session_scope() as outer:
+        with (
+            unittest.mock.patch("pytilpack.sqlalchemy.sync.logger.log", side_effect=ValueError("log")) as log,
+            unittest.mock.patch.object(sqlalchemy.orm.Session, "close", autospec=True) as close,
+            pytest.raises(ValueError, match="log"),
+        ):
+            if not on_start:
+                log.side_effect = [None, ValueError("log")]
+            with Base.session_scope(name="inner"):
+                assert not on_start
+        close.assert_called_once()
+        assert close.call_args.args[0] is not outer
+        assert Base.session() is outer
