@@ -217,24 +217,22 @@ def num_tokens_for_tools(
     elif isinstance(tool_choice, dict):
         num_tokens += 7
         if tool_choice.get("type") == "function":
-            num_tokens += len(
-                encoding.encode(
-                    str(
-                        typing.cast(openai.types.chat.ChatCompletionNamedToolChoiceParam, tool_choice)
-                        .get("function", {})
-                        .get("name", "")
-                    )
-                )
+            num_tokens += _count_tokens(
+                encoding,
+                str(
+                    typing.cast(openai.types.chat.ChatCompletionNamedToolChoiceParam, tool_choice)
+                    .get("function", {})
+                    .get("name", "")
+                ),
             )
         elif tool_choice.get("type") == "custom":
-            num_tokens += len(
-                encoding.encode(
-                    str(
-                        typing.cast(openai.types.chat.ChatCompletionNamedToolChoiceCustomParam, tool_choice)
-                        .get("custom", {})
-                        .get("name", "")
-                    )
-                )
+            num_tokens += _count_tokens(
+                encoding,
+                str(
+                    typing.cast(openai.types.chat.ChatCompletionNamedToolChoiceCustomParam, tool_choice)
+                    .get("custom", {})
+                    .get("name", "")
+                ),
             )
 
     return num_tokens

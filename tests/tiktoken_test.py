@@ -124,6 +124,20 @@ def test_special_token_text_counted_as_ordinary() -> None:
 
     assert tool_tokens([text, "a"]) - tool_tokens(["", "a"]) == text_tokens
 
+    def tool_choice_tokens(tool_choice: openai.types.chat.ChatCompletionToolChoiceOptionParam) -> int:
+        return pytilpack.tiktoken.num_tokens_for_tools(model, [_WEATHER_TOOL], tool_choice)
+
+    assert (
+        tool_choice_tokens({"type": "function", "function": {"name": text}})
+        - tool_choice_tokens({"type": "function", "function": {"name": ""}})
+        == text_tokens
+    )
+    assert (
+        tool_choice_tokens({"type": "custom", "custom": {"name": text}})
+        - tool_choice_tokens({"type": "custom", "custom": {"name": ""}})
+        == text_tokens
+    )
+
 
 @pytest.mark.parametrize(
     "model,expected",
