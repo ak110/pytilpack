@@ -470,18 +470,20 @@ async def _serve(site: _Site, prefix: str = ""):
 
 
 @contextlib.asynccontextmanager
-async def _browser(channel: str | None = None, engine: str = "chromium", **context_options):
+async def _launch_browser(engine: str, channel: str | None = None):
     async with playwright_api.async_playwright() as playwright:
         browser_type = getattr(playwright, engine)
         # pyfltr: allow-comment Firefoxは、ホストのネットワーク構成が変わると、5秒間通信のない接続を閉じる。
         # pyfltr: allow-comment 試験が応答を待たせている接続を閉じないよう、構成の変化を通信へ反映させない。
         prefs = {"network.notify.changed": False} if engine == "firefox" else None
-        browser = await browser_type.launch(channel=channel, firefox_user_prefs=prefs)
-        try:
-            context = await browser.new_context(**context_options)
-            yield context
-        finally:
-            await browser.close()
+        async with await browser_type.launch(channel=channel, firefox_user_prefs=prefs) as browser:
+            yield browser
+
+
+@contextlib.asynccontextmanager
+async def _browser(channel: str | None = None, engine: str = "chromium", **context_options):
+    async with _launch_browser(engine, channel) as browser:
+        yield await browser.new_context(**context_options)
 
 
 async def _open_established(context, site: _Site, path: str = "/"):
@@ -960,14 +962,14 @@ async def test_cross_site_submission(engine: str, prefix: str) -> None:
 async def test_cross_site_first_access(engine: str, policy: str) -> None:
     site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON, allow_cross_site_paths=["/callback"])
     _add_source_routes(site)
-    async with _serve(site), _foreign_site() as foreign:
+    async with _serve(site), _foreign_site() as foreign, _launch_browser(engine) as browser:
         for path, method, blocked in (
             ("/source/update", "post", True),
             ("/callback/update", "post", False),
             ("/source/update", "get", False),
         ):
             site.received.pop("update", None)
-            async with _browser(engine=engine, locale="en-US") as context:
+            async with await browser.new_context(locale="en-US") as context:
                 cookies = [{"name": "lax", "value": "1", "url": site.base_url, "sameSite": "Lax"}]
                 await context.add_cookies(cookies)
                 page = await context.new_page()
