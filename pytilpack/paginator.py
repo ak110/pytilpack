@@ -65,14 +65,16 @@ class Paginator[T]:
         right_current: int = 4,
         right_edge: int = 2,
     ) -> list[int | None]:
+        pages = self.pages
+        ranges = [
+            (1, left_edge),
+            (self.page - left_current, self.page + right_current),
+            (pages - right_edge + 1, pages),
+        ]
         last = 0
         result: list[int | None] = []
-        for num in range(1, self.pages + 1):
-            if (
-                num <= left_edge
-                or (self.page - left_current <= num <= self.page + right_current)
-                or num > self.pages - right_edge
-            ):
+        for start, end in sorted(ranges):
+            for num in range(max(start, last + 1), min(end, pages) + 1):
                 if last + 1 != num:
                     result.append(None)
                 result.append(num)
