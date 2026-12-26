@@ -34,7 +34,7 @@ def loads(text: str, **kwargs) -> typing.Any:
 def _remove_comments(text: str) -> str:
     pattern = re.compile(
         r'"(?:[^"\\]|\\.)*"'
-        r"|//[^\n]*"
+        r"|//[^\r\n]*"
         r"|/\*.*?\*/",
         re.DOTALL,
     )

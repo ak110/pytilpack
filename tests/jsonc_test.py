@@ -11,6 +11,7 @@ import pytilpack.jsonc
     "text,expected",
     [
         ('{"a": 1} // comment', {"a": 1}),
+        ('{"a":1 // note\r,"b":2\n}', {"a": 1, "b": 2}),
         ('{"a": /* comment */ 1}', {"a": 1}),
         ('{\n/* comment\n   line2 */\n"a": 1}', {"a": 1}),
         ('{"a": "//not a comment"}', {"a": "//not a comment"}),
@@ -88,7 +89,9 @@ def test_edit_file(tmp_path: pathlib.Path, newline: bytes) -> None:
     original = newline.join([b"{", b"  // note", b'  "value": 1', b"}", b""])
     p.write_bytes(original)
     pytilpack.jsonc.edit_file(p, {("value",): 42})
-    assert p.read_bytes() == original.replace(b"1", b"42")
+    updated = p.read_bytes()
+    assert updated == original.replace(b"1", b"42")
+    assert pytilpack.jsonc.load(io.BytesIO(updated)) == {"value": 42}
 
 
 @pytest.mark.parametrize("encoding", ["utf-16", "utf-32"])
