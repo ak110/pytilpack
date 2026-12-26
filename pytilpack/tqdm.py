@@ -26,7 +26,7 @@ def capture(capture_stdout: bool = True, capture_stderr: bool = True):
         yield
 
 
-_capture_lock = threading.Lock()
+_capture_lock = threading.RLock()
 
 
 class _CaptureBuffer(io.StringIO):
@@ -34,6 +34,13 @@ class _CaptureBuffer(io.StringIO):
         super().__init__()
         self.original = original
         self.users = 0
+
+    @typing.override
+    def write(self, text: str, /) -> int:
+        with _capture_lock:
+            if self.users:
+                return super().write(text)
+        return self.original.write(text)
 
 
 @contextlib.contextmanager

@@ -42,6 +42,13 @@ def test_capture(capsys, flags, during, after):
     assert capsys.readouterr() == after
 
 
+def test_write_to_stream_obtained_during_capture(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytilpack.tqdm.capture():
+        stream = sys.stdout
+    print("late", file=stream)
+    assert capsys.readouterr().out == "late\n"
+
+
 @pytest.mark.asyncio
 async def test_capture_overlapping(capsys: pytest.CaptureFixture[str]) -> None:
     started = asyncio.Event()
