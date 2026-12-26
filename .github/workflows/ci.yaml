@@ -77,7 +77,7 @@ jobs:
       # 静的解析は基準とする1つのPythonバージョンだけで実行し、他のPythonバージョンはpytestで実行時互換性だけを検証する。
       - name: Test with pyfltr（全検査）
         if: ${{ matrix.python-version == '3.15' }}
-        run: pyfltr ci --output-format=github-annotations
+        run: pyfltr ci --enable=pylint --output-format=github-annotations
 
       - name: Test with pyfltr（pytestのみ）
         if: ${{ matrix.python-version != '3.15' }}

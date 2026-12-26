@@ -19,26 +19,23 @@ import quart_auth
 import pytilpack.quart
 
 playwright_api = pytest.importorskip("playwright.async_api")
-playwright_sync_api = pytest.importorskip("playwright.sync_api")
-
-
-def _installed(engine: str) -> bool:
-    with playwright_sync_api.sync_playwright() as playwright:
-        return pathlib.Path(getattr(playwright, engine).executable_path).exists()
-
 
 if sys.platform == "win32":
     pytest.skip("実ブラウザの試験はLinuxのCIで実行する", allow_module_level=True)
-_REQUIRED = os.environ.get("PYTILPACK_REQUIRE_BROWSER_TESTS") == "1"
-if not _installed("chromium"):
-    if _REQUIRED:
-        raise RuntimeError("PlaywrightのChromiumが導入されていない。uv run playwright install --with-deps chromium を実行する")
-    pytest.skip(
-        "PlaywrightのChromiumが未導入のため実ブラウザの試験を省く（uv run playwright install chromium で導入する）",
-        allow_module_level=True,
-    )
 
 pytestmark = pytest.mark.timeout(120)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _run_only_on_request(request: pytest.FixtureRequest) -> None:
+    # pyfltr: allow-comment ファイル名だけの指定は、変更箇所の検証（pyfltr）が渡す指定と区別できない。
+    named = any(f"{pathlib.Path(__file__).name}::" in arg for arg in request.config.args)
+    if not named and os.environ.get("PYTILPACK_REQUIRE_BROWSER_TESTS") != "1":
+        pytest.skip(
+            "実ブラウザの試験はCIで実行する。手元では`<このファイル>::<試験名>`と指定するか、"
+            "PYTILPACK_REQUIRE_BROWSER_TESTS=1を付けて実行する"
+        )
+
 
 _EXCLUDE = ["/_pytilpack_quart_dummy", "/health"]
 # pyfltr: allow-comment Firefoxはページの表示後にfaviconを読み込む。Service Workerを通すと、試験が応答を止める通信に混ざる。
@@ -865,8 +862,6 @@ async def _fill_connections(page, site: _Site) -> list[_Exchange]:
 
 @pytest.fixture(name="engine", params=["chromium", "firefox"])
 def _engine(request: pytest.FixtureRequest) -> str:
-    if not _installed(request.param) and not _REQUIRED:
-        pytest.skip(f"Playwrightの{request.param}が未導入のため省く（uv run playwright install {request.param} で導入する）")
     return request.param
 
 

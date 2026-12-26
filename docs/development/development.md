@@ -35,7 +35,7 @@ AGENTS.mdが指定する`writing-standards`・`review-standards`と該当するr
 | コマンド | 用途 |
 | --- | --- |
 | `make format` | 整形 + 軽量lint + 自動修正（開発時の手動実行用）。実行前に仮想環境を`uv.lock`と`.python-version`のバージョンへ同期する |
-| `make test` | 全チェック実行（手元で全体を確かめる場合に使う。通常は変更箇所を対象に検証し、全体はCIで判定する）。実行前に`make format`と同じ同期を行う |
+| `make test` | CIだけが実行する`pylint`と実ブラウザーの試験を除く全チェックの実行（手元で全体を確かめる場合に使う。通常は変更箇所を対象に検証し、全体はCIで判定する）。実行前に`make format`と同じ同期を行う |
 | `make update` | 依存更新 |
 | `make docs` | ドキュメントのローカルプレビュー（`http://127.0.0.1:8000/`） |
 

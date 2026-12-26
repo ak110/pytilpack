@@ -38,4 +38,10 @@ uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run <path>
 
 共通設定・`conftest.py`・依存のバージョン指定・lockファイルなどで利用側を列挙しきれない場合も、CIとの重複を減らすため全体の実行に広げず列挙できた範囲を指定し、残りはCIで確かめる。
 手元で全体を確かめたい場合は`make test`を使ってよい。
+
+作業中のホストのCPUを占めないよう、次の2つは手元では起動せず、CIだけが確かめる。
+
+- `pylint`: 指摘を手元で直す時は、上のコマンドに`--enable=pylint`を足す。
+- 実ブラウザーの試験（`tests/quart/encrypted_transport_browser_test.py`）: `EncryptedTransport`かこの試験を直す時は、関係する試験を`uv run --frozen pytest <ファイル>::<試験名>`で指定して動かす。
+
 commit時にはフックで`pyfltr fast`が動く。

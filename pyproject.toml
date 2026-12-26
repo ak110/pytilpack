@@ -181,6 +181,8 @@ pytest-impact-selection = true
 preset = "latest"
 python = true
 ty = true
+# 所要時間が長いため手元では起動せず、CIの全検査が`--enable=pylint`で実行する。
+pylint = false
 # tyは型推論が発展途上のため、サードパーティの型定義やParamSpec周りの偽陽性を抑制する
 ty-args = [
     "check",

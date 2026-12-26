@@ -41,7 +41,7 @@ update-actions:
 format: sync
 	env --unset=UV_PYTHON uvx --exclude-newer-package pyfltr2=false --from 'pyfltr2>=3.37.0' pyfltr fast
 
-# 全チェック実行（これを通過すればコミット可能）
+# pylintと実ブラウザーの試験（CIだけが実行する）を除く全チェックの実行（これを通過すればコミット可能）
 test: sync
 	env --unset=UV_PYTHON uvx --exclude-newer-package pyfltr2=false --from 'pyfltr2>=3.37.0' pyfltr run
 
