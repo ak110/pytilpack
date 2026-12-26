@@ -165,9 +165,13 @@ def get_safe_url(target: str | None, host_url: str, default_url: str) -> str:
     if target is None or target == "":
         return default_url
     ref_url = urllib.parse.urlparse(host_url)
-    test_url = urllib.parse.urlparse(urllib.parse.urljoin(host_url, target))
+    try:
+        test_url = urllib.parse.urlparse(urllib.parse.urljoin(host_url, target))
+    except ValueError:
+        test_url = None
     if (
-        _AMBIGUOUS_URL.match(_URL_IGNORED.sub("", target))
+        test_url is None
+        or _AMBIGUOUS_URL.match(_URL_IGNORED.sub("", target))
         or test_url.scheme not in ("http", "https")
         or ref_url.netloc != test_url.netloc
     ):

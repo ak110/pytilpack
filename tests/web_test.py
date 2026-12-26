@@ -168,6 +168,7 @@ def test_check_html_reparsed_bytes(file_like: bool, caplog: pytest.LogCaptureFix
                 "ht\ntps:evil.com",
                 " ///evil.com",
                 "\x00/\\evil.com",
+                "https://[evil.com",
             )
         ],
         ("http:evil.com", "http://example.com", "/home", "/home"),
