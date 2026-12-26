@@ -373,3 +373,34 @@ def test_start_failure_stops_previous_actor(monkeypatch: pytest.MonkeyPatch) -> 
     with pytest.raises(RuntimeError, match="start failed"):
         list(mc.ThreadExplorer({"a": actor, "b": actor}))
     assert stopped.is_set()
+
+
+def test_interrupted_start_reports_unfinished_actor(monkeypatch: pytest.MonkeyPatch) -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    stopped = threading.Event()
+    start = threading.Thread.start
+
+    def interrupted(thread: threading.Thread) -> None:
+        start(thread)
+        assert entered.wait(5)
+        raise KeyboardInterrupt
+
+    def actor() -> None:
+        entered.set()
+        try:
+            assert release.wait(5)
+        finally:
+            stopped.set()
+
+    explorer = mc.ThreadExplorer({"a": actor}, step_timeout=0.1)
+    monkeypatch.setattr(threading.Thread, "start", interrupted)
+    try:
+        with pytest.raises((mc.StepTimeoutError, KeyboardInterrupt)) as error:
+            list(explorer)
+        assert isinstance(error.value, mc.StepTimeoutError)
+        assert error.value.unfinished_actors == ("a",)
+        assert isinstance(error.value.__cause__, KeyboardInterrupt)
+    finally:
+        release.set()
+        assert stopped.wait(5)

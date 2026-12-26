@@ -221,6 +221,7 @@ def exception_with_dedup(
             count = 0
         else:
             last_seen, count = last
+            now = max(last_seen, now)
             count += 1
             time_expired = dedup_window is not None and (now - last_seen) >= dedup_window
             count_expired = dedup_count is not None and count >= dedup_count

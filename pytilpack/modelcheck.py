@@ -210,8 +210,8 @@ class ThreadExplorer:
             )
             with ctx.cond:
                 ctx.status[name] = "running"
-            thread.start()
             threads[name] = thread
+            thread.start()
             if not ctx.wait_parked(name):
                 self._fail(ctx, threads, name)
 
@@ -393,6 +393,9 @@ class _RunContext:
 def _actor_main(ctx: _RunContext, name: str, func: typing.Callable[[], typing.Any]) -> None:
     _local.binding = (ctx, name)
     try:
+        with ctx.cond:
+            if ctx.aborted:
+                return
         result = func()
     except ExplorationAborted:
         pass
@@ -416,6 +419,8 @@ def _abort(ctx: _RunContext, threads: dict[str, threading.Thread], timeout: floa
     deadline = time.monotonic() + timeout
     unfinished = []
     for name, thread in threads.items():
+        if not thread.is_alive():
+            continue
         thread.join(max(0.0, deadline - time.monotonic()))
         if thread.is_alive():
             unfinished.append(name)

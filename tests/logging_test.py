@@ -804,3 +804,13 @@ def test_concurrent_exception_count(caplog: pytest.LogCaptureFixture) -> None:
         logger.removeFilter(rendezvous)
     assert sorted(record.levelno for record in caplog.records[:2]) == [logging.INFO, logging.WARNING]
     assert sorted(record.levelno for record in caplog.records[2:]) == [logging.INFO, logging.WARNING]
+
+
+def test_delayed_exception_preserves_latest_time(caplog: pytest.LogCaptureFixture) -> None:
+    logger = logging.getLogger(__name__)
+    now = dt.datetime(2023, 1, 1)
+    window = dt.timedelta(hours=1)
+    caplog.set_level(logging.INFO, logger.name)
+    for minutes in (30, 0, 60):
+        pytilpack.logging.exception_with_dedup(logger, "same", dedup_window=window, now=now + dt.timedelta(minutes=minutes))
+    assert [r.levelno for r in caplog.records] == [logging.WARNING, logging.INFO, logging.INFO]
