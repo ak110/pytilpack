@@ -52,11 +52,25 @@ def test_edit_preserves_blank_lines() -> None:
     assert result == '{\n  "name": "new",\n\n  "count": 1\n}\n'
 
 
-def test_edit_file(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_edit_file(tmp_path: pathlib.Path, newline: bytes) -> None:
     p = tmp_path / "a.json"
-    p.write_text('{\n  "value": 1\n}\n', encoding="utf-8")
+    original = newline.join([b"{", b'  "value": 1', b"}", b""])
+    p.write_bytes(original)
     pytilpack.json.edit_file(p, {("value",): 42})
-    assert p.read_text(encoding="utf-8") == '{\n  "value": 42\n}\n'
+    assert p.read_bytes() == original.replace(b"1", b"42")
+
+
+def test_edit_file_decode_error(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "a.json"
+    original = '{"name": "日", "n": 1}'.encode("cp932")
+    path.write_bytes(original)
+    with pytest.raises(UnicodeDecodeError):
+        pytilpack.json.edit_file(path, {("n",): 2})
+    assert path.read_bytes() == original
+
+    pytilpack.json.edit_file(path, {("n",): 2}, errors="replace")
+    assert path.read_bytes() == '{"name": "\ufffd\ufffd", "n": 2}'.encode()
 
 
 def test_save_binary_temporary_file_encoding() -> None:

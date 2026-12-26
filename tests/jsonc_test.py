@@ -82,11 +82,54 @@ def test_edit_type_mismatch_raises() -> None:
         pytilpack.jsonc.edit('{"a": 1}', {("a", "b"): 2})
 
 
-def test_edit_file(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])
+def test_edit_file(tmp_path: pathlib.Path, newline: bytes) -> None:
     p = tmp_path / "config.jsonc"
-    p.write_text('{\n  // note\n  "value": 1\n}\n', encoding="utf-8")
+    original = newline.join([b"{", b"  // note", b'  "value": 1', b"}", b""])
+    p.write_bytes(original)
     pytilpack.jsonc.edit_file(p, {("value",): 42})
-    assert p.read_text(encoding="utf-8") == '{\n  // note\n  "value": 42\n}\n'
+    assert p.read_bytes() == original.replace(b"1", b"42")
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-32"])
+def test_edit_file_requires_bom(tmp_path: pathlib.Path, encoding: str) -> None:
+    path = tmp_path / "config.jsonc"
+    original = '{"n": 1}'.encode(f"{encoding}-le")
+    path.write_bytes(original)
+    with pytest.raises(UnicodeError):
+        pytilpack.jsonc.edit_file(path, {("n",): 2}, encoding=encoding)
+    assert path.read_bytes() == original
+
+    pytilpack.jsonc.edit_file(path, {("n",): 2}, encoding=f"{encoding}-le")
+    assert path.read_bytes() == '{"n": 2}'.encode(f"{encoding}-le")
+
+
+def test_edit_file_locale(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "config.jsonc"
+    path.write_bytes(b'// note\r{"n": 1}\r\n')
+    pytilpack.jsonc.edit_file(path, {("n",): 2}, encoding="locale")
+    assert path.read_bytes() == b'// note\r{"n": 2}\r\n'
+
+
+def test_edit_file_decode_error(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "config.jsonc"
+    original = '// 日\r\n{"n": 1}'.encode("cp932")
+    path.write_bytes(original)
+    with pytest.raises(UnicodeDecodeError):
+        pytilpack.jsonc.edit_file(path, {("n",): 2})
+    assert path.read_bytes() == original
+
+    pytilpack.jsonc.edit_file(path, {("n",): 2}, errors="replace")
+    assert path.read_bytes() == '// \ufffd\ufffd\r\n{"n": 2}'.encode()
+
+
+def test_edit_file_keeps_original_on_encode_error(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "config.jsonc"
+    original = b'{"x": 100}'
+    path.write_bytes(original)
+    with pytest.raises(UnicodeEncodeError):
+        pytilpack.jsonc.edit_file(path, {("x",): "日"}, encoding="ascii")
+    assert path.read_bytes() == original
 
 
 def test_load_io() -> None:

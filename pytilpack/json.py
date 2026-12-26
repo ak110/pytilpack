@@ -105,7 +105,7 @@ def edit_file(
     path: pytilpack.io.PathOrIO,
     updates: typing.Mapping[typing.Sequence[str | int], typing.Any],
     encoding: str = "utf-8",
-    errors: str = "replace",
+    errors: str = "strict",
     ensure_ascii: bool = False,
     default: typing.Callable[[typing.Any], typing.Any] | None = None,
     **dumps_kwargs: typing.Any,

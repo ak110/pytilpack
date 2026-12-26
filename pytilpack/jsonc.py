@@ -79,15 +79,18 @@ def edit_file(
     path: pytilpack.io.PathOrIO,
     updates: typing.Mapping[_Path, typing.Any],
     encoding: str = "utf-8",
-    errors: str = "replace",
+    errors: str = "strict",
     ensure_ascii: bool = False,
     default: typing.Callable[[typing.Any], typing.Any] | None = None,
     **dumps_kwargs: typing.Any,
 ) -> None:
     if isinstance(path, (str, pathlib.Path)):
-        original = pytilpack.io.read_text(path, encoding=encoding, errors=errors)
+        file_path = pathlib.Path(path)
+        with file_path.open(encoding=encoding, errors=errors, newline="") as source:
+            original = source.read()
+            encoding = source.encoding
         updated = edit(original, updates, ensure_ascii=ensure_ascii, default=default, **dumps_kwargs)
-        pytilpack.io.write_text(path, updated, encoding=encoding, errors=errors)
+        file_path.write_bytes(updated.encode(encoding, errors))
         return
 
     stream = typing.cast(typing.IO[typing.Any], path)
@@ -142,8 +145,9 @@ class _Parser:
             if ch == "/" and self.pos + 1 < n:
                 nxt = text[self.pos + 1]
                 if nxt == "/":
-                    end = text.find("\n", self.pos + 2)
-                    self.pos = n if end == -1 else end
+                    self.pos += 2
+                    while self.pos < n and text[self.pos] not in "\r\n":
+                        self.pos += 1
                     continue
                 if nxt == "*":
                     end = text.find("*/", self.pos + 2)
