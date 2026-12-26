@@ -55,7 +55,7 @@ async def test_ratelimit_rate_below_one(monkeypatch: pytest.MonkeyPatch) -> None
     assert delays == [2.0, 2.0]
 
 
-@pytest.mark.parametrize(("rate", "per"), [(0, 1), (-1, 1), (1, 0), (1, -1)])
+@pytest.mark.parametrize(("rate", "per"), [(0, 1), (-1, 1), (1, 0), (1, -1), (float("nan"), 1), (1, float("nan"))])
 def test_ratelimit_invalid_arguments(rate: float, per: float) -> None:
     with pytest.raises(ValueError):
         pytilpack.ratelimit.RateLimiter(rate=rate, per=per)
