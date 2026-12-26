@@ -108,5 +108,5 @@ def check_status_code(status_code: int, valid_status_code: int) -> None:
 
 
 @pytilpack.python.deprecated("Use pytilpack.web.check_content_type instead.")
-def check_content_type(content_type: str, valid_content_types: str | typing.Iterable[str] | None) -> None:
+def check_content_type(content_type: str | None, valid_content_types: str | typing.Iterable[str] | None) -> None:
     pytilpack.web.check_content_type(content_type, valid_content_types)

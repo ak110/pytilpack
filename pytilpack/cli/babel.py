@@ -1,8 +1,9 @@
-__lazy_modules__ = ["argparse", "logging", "pathlib"]
+__lazy_modules__ = ["argparse", "logging", "pathlib", "sys"]
 
 import argparse
 import logging
 import pathlib
+import sys
 
 import babel.messages.catalog  # noqa: TID254  # CLIのextras未導入をimport時に判定するため即時に読み込む
 import babel.messages.extract  # noqa: TID254  # CLIのextras未導入をimport時に判定するため即時に読み込む
@@ -59,6 +60,7 @@ def run(args: argparse.Namespace) -> None:
         _run_compile(args)
     else:
         logger.error("サブコマンドを指定してください: extract, init, update, compile")
+        sys.exit(1)
 
 
 def _run_extract(args: argparse.Namespace) -> None:

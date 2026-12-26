@@ -45,3 +45,16 @@ def test_babel_cli_catalog_lifecycle(tmp_path: Path) -> None:
     run("compile", "--directory", str(locales))
     with catalog.with_suffix(".mo").open("rb") as file:
         assert gettext.GNUTranslations(file).gettext("hello") == "こんにちは"
+
+
+def test_babel_cli_requires_subcommand() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "pytilpack.cli.main", "babel"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 1
+    assert "extract, init, update, compile" in result.stderr

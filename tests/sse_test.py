@@ -36,6 +36,14 @@ def test_sse_requires_data_or_comment() -> None:
         pytilpack.sse.SSE(event="e")
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r", "\r\n"])
+@pytest.mark.parametrize("field", ["event", "id"])
+def test_sse_rejects_newline_in_single_line_field(field: str, newline: str) -> None:
+    kwargs: dict[str, typing.Any] = {field: f"a{newline}data: injected"}
+    with pytest.raises(ValueError, match=field):
+        pytilpack.sse.SSE(data="ok", **kwargs)
+
+
 @pytest.mark.parametrize(
     "sep",
     ["\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " "],

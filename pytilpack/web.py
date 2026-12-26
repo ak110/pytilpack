@@ -185,12 +185,12 @@ def check_status_code(status_code: int, valid_status_code: int) -> None:
         raise AssertionError(f"ステータスコードエラー: {status_code} != {valid_status_code}")
 
 
-def check_content_type(content_type: str, valid_content_types: str | typing.Iterable[str] | None) -> None:
+def check_content_type(content_type: str | None, valid_content_types: str | typing.Iterable[str] | None) -> None:
     if valid_content_types is None:
         return None
     if isinstance(valid_content_types, str):
         valid_content_types = [valid_content_types]
-    if not any(content_type.startswith(c) for c in valid_content_types):
+    if content_type is None or not any(content_type.startswith(c) for c in valid_content_types):
         raise AssertionError(f"Content-Typeエラー: {content_type} != {valid_content_types}")
     return None
 

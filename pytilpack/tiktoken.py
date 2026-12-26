@@ -3,6 +3,7 @@ __lazy_modules__ = [
     "base64",
     "httpx",
     "io",
+    "json",
     "logging",
     "math",
     "openai.types.chat",
@@ -14,6 +15,7 @@ __lazy_modules__ = [
 
 import base64
 import io
+import json
 import logging
 import re
 import typing
@@ -203,7 +205,7 @@ def num_tokens_for_tools(
                         num_tokens += enum_init
                         for item in fields["enum"]:
                             num_tokens += enum_item
-                            num_tokens += _count_tokens(encoding, item)
+                            num_tokens += _count_tokens(encoding, item if isinstance(item, str) else json.dumps(item))
 
         except Exception:
             logger.error(

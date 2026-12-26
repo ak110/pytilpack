@@ -21,6 +21,10 @@ class SSE:
     def __post_init__(self) -> None:
         if self.data is None and self.comment is None:
             raise ValueError("`data`と`comment`のいずれかを指定してください。")
+        # pyfltr: allow-comment `event`と`id`は1行の項目のため、改行を通すと別の項目を差し込める。
+        for name, value in (("event", self.event), ("id", self.id)):
+            if value is not None and re.search(r"[\r\n]", value):
+                raise ValueError(f"`{name}`に改行は使えません。改行を除いて指定してください。(実際: {value!r})")
 
     def __str__(self) -> str:
         return self.to_str()

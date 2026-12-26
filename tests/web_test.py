@@ -220,6 +220,10 @@ def test_check_content_type_error() -> None:
         pytilpack.web.check_content_type("text/plain", "text/html")
     assert "Content-Typeエラー: text/plain != ['text/html']" in str(exc_info.value)
 
+    pytilpack.web.check_content_type(None, None)
+    with pytest.raises(AssertionError):
+        pytilpack.web.check_content_type(None, "text/html")
+
 
 @pytest.mark.parametrize(
     "html",

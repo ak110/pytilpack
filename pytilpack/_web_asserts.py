@@ -21,7 +21,7 @@ def assert_bytes_core(
 ) -> None:
     with pytilpack.pytest.AssertBlock(response_body, suffix=".txt"):
         pytilpack.web.check_status_code(status_code_value, expected_status_code)
-        pytilpack.web.check_content_type(typing.cast(str, content_type_value), expected_content_type)
+        pytilpack.web.check_content_type(content_type_value, expected_content_type)
 
 
 def assert_html_core(
@@ -39,7 +39,7 @@ def assert_html_core(
 
     with pytilpack.pytest.AssertBlock(response_text, suffix=".html", tmp_path=tmp_path):
         pytilpack.web.check_status_code(status_code_value, expected_status_code)
-        pytilpack.web.check_content_type(typing.cast(str, content_type_value), expected_content_type)
+        pytilpack.web.check_content_type(content_type_value, expected_content_type)
         pytilpack.web.check_html(response_bytes, strict=strict)
 
 
@@ -53,7 +53,7 @@ def assert_json_core(
     data: typing.Any
     with pytilpack.pytest.AssertBlock(response_text, suffix=".json"):
         pytilpack.web.check_status_code(status_code_value, expected_status_code)
-        pytilpack.web.check_content_type(typing.cast(str, content_type_value), expected_content_type)
+        pytilpack.web.check_content_type(content_type_value, expected_content_type)
         try:
             data = json.loads(response_text)
         except Exception as e:
@@ -73,7 +73,7 @@ def assert_xml_core(
 
     with pytilpack.pytest.AssertBlock(response_text, suffix=".xml"):
         pytilpack.web.check_status_code(status_code_value, expected_status_code)
-        pytilpack.web.check_content_type(typing.cast(str, content_type_value), expected_content_type)
+        pytilpack.web.check_content_type(content_type_value, expected_content_type)
         try:
             _ = defusedxml.ElementTree.fromstring(response_text)
         except Exception as e:
@@ -86,7 +86,7 @@ def assert_sse_core(
     expected_status_code: int,
 ) -> None:
     pytilpack.web.check_status_code(status_code_value, expected_status_code)
-    pytilpack.web.check_content_type(typing.cast(str, content_type_value), "text/event-stream")
+    pytilpack.web.check_content_type(content_type_value, "text/event-stream")
 
 
 def assert_response_core(

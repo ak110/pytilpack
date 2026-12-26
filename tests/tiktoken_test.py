@@ -116,13 +116,16 @@ def test_special_token_text_counted_as_ordinary() -> None:
 
     assert message_tokens(text) - message_tokens("") == text_tokens
 
-    def tool_tokens(enum: list[str]) -> int:
+    def tool_tokens(enum: list[typing.Any]) -> int:
         parameters: dict[str, object] = {"type": "object", "properties": {"x": {"type": "string", "enum": enum}}}
         return pytilpack.tiktoken.num_tokens_for_tools(
             model, [{"type": "function", "function": {"name": "f", "parameters": parameters}}]
         )
 
     assert tool_tokens([text, "a"]) - tool_tokens(["", "a"]) == text_tokens
+
+    # pyfltr: allow-comment JSONでの表記と同じトークン数になる
+    assert tool_tokens([1, True, None, 1.5]) == tool_tokens(["1", "true", "null", "1.5"])
 
     def tool_choice_tokens(tool_choice: openai.types.chat.ChatCompletionToolChoiceOptionParam) -> int:
         return pytilpack.tiktoken.num_tokens_for_tools(model, [_WEATHER_TOOL], tool_choice)
