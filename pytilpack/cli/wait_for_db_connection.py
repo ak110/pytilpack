@@ -18,7 +18,7 @@ ASYNC_DRIVERS = [
 
 
 def is_async_url(url: str) -> bool:
-    return any(driver in url for driver in ASYNC_DRIVERS)
+    return url.partition("://")[0].endswith(tuple(ASYNC_DRIVERS))
 
 
 def add_parser(subparsers: argparse._SubParsersAction) -> None:

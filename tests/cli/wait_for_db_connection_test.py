@@ -30,6 +30,7 @@ def test_wait_for_db_connection_cli(tmp_path: Path, driver: str) -> None:
     ("url", "expected_mode"),
     [
         ("postgresql+psycopg2://user:pass@localhost/db", "sync"),
+        ("sqlite:///file:test+asyncpg?mode=memory&uri=true", "sync"),
         ("postgresql+asyncpg://user:pass@localhost/db", "async"),
         ("mysql+aiomysql://user:pass@localhost/db", "async"),
         ("mysql+asyncmy://user:pass@localhost/db", "async"),
