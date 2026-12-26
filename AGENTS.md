@@ -9,8 +9,14 @@
 ユーザーにしか決められない目的・要件・選好・認可などが不明なら確認し、その範囲内で実装手段は自分で選ぶ。
 共通スキルの導入方法は[開発ガイド](docs/development/development.md)にある。
 
-- 設計・コード・テスト・文書を作成、修正する時は`agent-basics:writing-standards`を起動し、変更対象に該当する資料を読む
-- レビューと指摘の採否判断では`agent-basics:review-standards`を起動する
+- 設計を決める、または見直す時は`agent-basics:design-standards`を起動する
+- コード・スクリプト・CI設定を書く前に`agent-basics:coding-standards`を起動し、「実装の共通基準」を読む。
+  言語別の資料は、同スキルの「適用する基準の選び方」の表に当たる時に読む
+- テストを書く前か検証方法を選ぶ前に`agent-basics:testing-standards`を起動する
+- 画面・CLIの出力・通知を書く前に`agent-basics:ui-ux-standards`を起動する
+- 文書・コメント・文言を書く時は`agent-basics:writing-standards`を起動する
+- レビューする時は`agent-basics:review-standards`を起動する
+- レビューの指摘の採否を決めて直す時は`agent-basics:reviewee-standards`を起動する
 - モジュールの追加時は`add-module`で実装とテスト、依存宣言、文書をそろえる
 - モジュール・extras・CLI・API文書の対応を変える時は`check-module-sync`で実装との一致を確かめる
 - `pathlib.sync`や同期CLIのリンク処理、削除、ルートの重なりを変える時は`sync-link-boundary`でコピー先の境界を検証する

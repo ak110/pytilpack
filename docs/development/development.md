@@ -12,7 +12,7 @@ Codexでは`codex plugin marketplace add ak110/dotfiles`を実行し、`/plugins
 `agent-basics@ak110-dotfiles`をインストールする。
 リポジトリの`.claude/settings.json`と`.codex/config.toml`は導入済みプラグインを有効化する共有設定である。
 Codexでは信頼したプロジェクトの設定が読み込まれる。
-AGENTS.mdが指定する`writing-standards`・`review-standards`と該当するreferencesを読む。
+AGENTS.mdが作業ごとに指定するスキルと、該当する参照資料を読む。
 個人用のagent-toolkitは任意で利用できる。
 導入仕様は[Claude Code](https://code.claude.com/docs/en/discover-plugins)と
 [Codex](https://developers.openai.com/plugins/build/plugins)の公式資料を参照する。
