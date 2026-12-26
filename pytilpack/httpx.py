@@ -82,13 +82,12 @@ async def _request_with_retry(
     max_jitter: float,
     **kwargs,
 ) -> httpx.Response:
-    last_response: httpx.Response | None = None
     backoff = _retry.Backoff(initial_delay, exponential_base, max_delay, max_jitter)
-    for attempt in range(1, max_retries + 1):
+    attempt = 1
+    while True:
         resp = await request(method, url, **kwargs)
-        last_response = resp
-        if resp.status_code != 429:
-            break
+        if resp.status_code != 429 or attempt >= max_retries:
+            return resp
         retry_after = pytilpack.http.get_retry_after(resp.headers.get("Retry-After"))
         wait = backoff.wait(retry_after)
         if retry_after is None:
@@ -99,5 +98,4 @@ async def _request_with_retry(
             max_retries,
         )
         await asyncio.sleep(wait)
-    assert last_response is not None
-    return last_response
+        attempt += 1

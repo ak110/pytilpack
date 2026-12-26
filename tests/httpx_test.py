@@ -26,6 +26,9 @@ def _waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
         ([429, 429, 200], "0.07", 3, 200, [0.07, 0.07]),
         ([429, 429, 200], None, 3, 200, [0.01, 0.02]),
         ([429, 429], "0.01", 2, 429, [0.01]),
+        ([429], "0.2", 1, 429, []),
+        ([429], "0.2", 0, 429, []),
+        ([200], None, 0, 200, []),
         ([500], None, 3, 500, []),
     ],
 )
@@ -70,7 +73,7 @@ async def test_retry_async_client(
     assert response.status_code == expected_status
     assert response.json() == {"status": expected_status}
     assert sent == [(url, completed_waits) for completed_waits in range(len(statuses))]
-    assert waits[: sent[-1][1]] == pytest.approx(expected_waits)
+    assert waits == pytest.approx(expected_waits)
 
 
 @pytest.mark.asyncio
