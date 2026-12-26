@@ -2,6 +2,8 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
 from pytilpack.cli.main import main
 
 
@@ -21,3 +23,22 @@ def test_delete_old_files_cli(tmp_path: Path) -> None:
     assert empty.is_dir()
     main(["delete-old-files", str(tmp_path), "--days", "2"])
     assert not empty.exists()
+
+
+@pytest.mark.parametrize("days", ["nan", "inf", "-inf", "1e20", "1000000", "bad"])
+def test_invalid_days(tmp_path: Path, capsys: pytest.CaptureFixture[str], days: str) -> None:
+    old = tmp_path / "old"
+    old.touch()
+    os.utime(old, (1_000_000_000, 1_000_000_000))
+    new = tmp_path / "new"
+    new.touch()
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    with pytest.raises(SystemExit) as error:
+        main(["delete-old-files", str(tmp_path), f"--days={days}"])
+    assert error.value.code == 2
+    assert "--days" in capsys.readouterr().err
+    assert old.is_file()
+    assert new.is_file()
+    assert empty.is_dir()

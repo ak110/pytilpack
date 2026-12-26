@@ -20,7 +20,9 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "--days",
-        type=float,
+        type=_cutoff,
+        dest="before",
+        metavar="DAYS",
         required=True,
         help="指定した日数より古いファイルを削除",
     )
@@ -43,12 +45,20 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     )
 
 
+def _cutoff(value: str) -> dt.datetime:
+    try:
+        age = dt.timedelta(days=float(value))
+        return dt.datetime.now() - max(dt.timedelta(), age)
+    except (ValueError, OverflowError) as exc:
+        raise argparse.ArgumentTypeError(
+            "削除の基準日時を計算できません。有限の数値で、現在からさかのぼれる日数を指定してください（例: --days=7）。"
+        ) from exc
+
+
 def run(args: argparse.Namespace) -> None:
-    days = max(0, args.days)
-    before = dt.datetime.now() - dt.timedelta(days=days)
     pytilpack.pathlib.delete_old_files(
         pathlib.Path(args.path),
-        before=before,
+        before=args.before,
         delete_empty_dirs=args.delete_empty_dirs,
         keep_root_empty_dir=args.keep_root_empty_dir,
     )
