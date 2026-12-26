@@ -76,15 +76,13 @@ def main() -> int:
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as executor:
         results = list(executor.map(lambda extra: _check_extra(wheel, extra, selected_modules(extra)), selections))
-    for messages in results:
-        for message in messages:
+    for message in results:
+        if message:
             print(message, file=sys.stderr)
-    failed = any(results)
-    return int(failed)
+    return int(any(results))
 
 
-def _check_extra(wheel: pathlib.Path, extra: str, modules: list[str]) -> list[str]:
-    messages: list[str] = []
+def _check_extra(wheel: pathlib.Path, extra: str, modules: list[str]) -> str:
     requirement = f"pytilpack2[{extra}] @ {wheel.as_uri()}" if extra else wheel.as_uri()
     command = [
         "uv",
@@ -97,6 +95,24 @@ def _check_extra(wheel: pathlib.Path, extra: str, modules: list[str]) -> list[st
         requirement,
         "python",
         "-I",
+        "-X",
+        "utf8",
+        str(pathlib.Path(__file__).resolve()),
+        "--check-installed",
+        extra,
+        *modules,
+    ]
+    returncode, output = _run(command, timeout=4 * _TIMEOUT)
+    if returncode:
+        return f"extra {extra or 'ベース'} の隔離環境での検証に失敗しました。\n{output}"
+    return ""
+
+
+def _check_installed(extra: str, modules: list[str]) -> list[str]:
+    messages: list[str] = []
+    python = [sys.executable, "-I", "-X", "utf8"]
+    command = [
+        *python,
         "-c",
         "import importlib, sys; [importlib.import_module(name) for name in sys.argv[1:]]",
         *modules,
@@ -110,7 +126,8 @@ def _check_extra(wheel: pathlib.Path, extra: str, modules: list[str]) -> list[st
             f"{output}",
         )
     if extra in ("fastapi", "flask", "quart"):
-        assertion_command = command[: command.index("-c")] + [
+        assertion_command = [
+            *python,
             str(pathlib.Path(__file__).with_name("check_web_extra.py").resolve()),
             extra,
         ]
@@ -122,7 +139,8 @@ def _check_extra(wheel: pathlib.Path, extra: str, modules: list[str]) -> list[st
                 f"再現: uv run --no-project python scripts/check_extras_imports.py <wheel> --extra {extra}\n"
                 f"{output}",
             )
-    cli_command = command[: command.index("-c")] + [
+    cli_command = [
+        *python,
         str(pathlib.Path(__file__).with_name("check_cli_extra.py").resolve()),
         extra,
     ]
@@ -138,11 +156,11 @@ def _check_extra(wheel: pathlib.Path, extra: str, modules: list[str]) -> list[st
     return messages
 
 
-def _run(command: list[str]) -> tuple[int, str]:
+def _run(command: list[str], *, timeout: int = _TIMEOUT) -> tuple[int, str]:
     try:
-        result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=_TIMEOUT)
+        result = subprocess.run(command, check=False, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired as e:
-        return 1, f"{_TIMEOUT}秒でタイムアウトしました。\n{_text(e.stdout)}{_text(e.stderr)}"
+        return 1, f"{timeout}秒でタイムアウトしました。\n{_text(e.stdout)}{_text(e.stderr)}"
     except OSError as e:
         return 1, f"起動に失敗しました: {e}\n"
     return result.returncode, f"{result.stdout}{result.stderr}"
@@ -155,4 +173,9 @@ def _text(value: str | bytes | None) -> str:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--check-installed":
+        failures = _check_installed(sys.argv[2], sys.argv[3:])
+        for failure in failures:
+            print(failure, file=sys.stderr)
+        sys.exit(int(bool(failures)))
     sys.exit(main())
