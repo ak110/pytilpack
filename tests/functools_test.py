@@ -332,3 +332,60 @@ async def test_aretry() -> None:
     with pytest.warns(DeprecationWarning, match="pytilpack.functools.retry"):
         wrapped = pytilpack.functools.aretry(max_retries=1, initial_delay=0, max_jitter=0)(fetch)
     assert await wrapped() == 2
+
+
+@pytest.mark.asyncio
+async def test_retry_passes_own_retry_argument() -> None:
+
+    @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+    def f(retry: typing.Any = True) -> typing.Any:
+        return retry
+
+    @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+    async def f_async(retry: typing.Any = True) -> typing.Any:
+        return retry
+
+    for value in (False, None, 3):
+        assert f(retry=value) is value
+        assert await f_async(retry=value) is value
+    assert f(retry=pytilpack.functools.Retry(max_retries=2)) is True
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_retry_accepts_one_shot_iterators(override: bool) -> None:
+    def settings() -> dict[str, typing.Any]:
+        return {
+            "max_retries": 3,
+            "initial_delay": 0,
+            "includes": iter([RuntimeError]),
+            "excludes": iter([NotImplementedError]),
+            "retry_status_codes": iter([503]),
+        }
+
+    errors: list[Exception] = []
+    calls = 0
+
+    decorator_settings = {} if override else settings()
+
+    @pytilpack.functools.retry(**decorator_settings)
+    def f() -> None:
+        nonlocal calls
+        calls += 1
+        raise errors[min(calls, len(errors)) - 1]
+
+    kwargs: dict[str, typing.Any] = {"retry": pytilpack.functools.Retry(**settings())} if override else {}
+    unavailable = RuntimeError()
+    unavailable.status_code = 503  # type: ignore[attr-defined]
+    # pyfltr: allow-comment 2回の呼び出しで、includesとretry_status_codesの判定が保たれる
+    for _ in range(2):
+        errors[:] = [unavailable]
+        calls = 0
+        with pytest.raises(RuntimeError):
+            f(**kwargs)
+        assert calls == 4
+    # pyfltr: allow-comment 2回目の失敗でも、excludesの判定が保たれる
+    errors[:] = [unavailable, NotImplementedError()]
+    calls = 0
+    with pytest.raises(NotImplementedError):
+        f(**kwargs)
+    assert calls == 2

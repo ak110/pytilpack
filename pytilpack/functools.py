@@ -45,6 +45,19 @@ class Retry:
     retry_status_codes: typing.Iterable[int] | None | _Unset = UNSET
     should_retry: typing.Callable[[Exception], bool] | None | _Unset = UNSET
 
+    # pyfltr: allow-comment 一度しか反復できないイテレーターを渡されても、同じ設定で何度でも判定できるようにする。
+    def __post_init__(self) -> None:
+        if not isinstance(self.includes, _Unset):
+            self.includes = _to_tuple(self.includes)
+        if not isinstance(self.excludes, _Unset):
+            self.excludes = _to_tuple(self.excludes)
+        if not isinstance(self.retry_status_codes, _Unset):
+            self.retry_status_codes = _to_tuple(self.retry_status_codes)
+
+
+def _to_tuple[T](values: typing.Iterable[T] | None) -> tuple[T, ...] | None:
+    return None if values is None else tuple(values)
+
 
 @dataclasses.dataclass
 class _RetryConfig:
@@ -98,7 +111,7 @@ class _RetryState:
 
 
 def _apply_retry_override(
-    retry_override: typing.Any,
+    retry_override: Retry | None,
     max_retries: int,
     initial_delay: float,
     exponential_base: float,
@@ -110,7 +123,7 @@ def _apply_retry_override(
     retry_status_codes: typing.Iterable[int] | None,
     should_retry: typing.Callable[[Exception], bool] | None,
 ) -> _RetryConfig:
-    if retry_override is not None and isinstance(retry_override, Retry):
+    if retry_override is not None:
         if not isinstance(retry_override.max_retries, _Unset):
             max_retries = retry_override.max_retries
         if not isinstance(retry_override.initial_delay, _Unset):
@@ -164,13 +177,16 @@ def retry[**P, R](
     retry_status_codes: typing.Iterable[int] | None = (408, 429, 500, 502, 503, 504, 529),
     should_retry: typing.Callable[[Exception], bool] | None = None,
 ) -> typing.Callable[[typing.Callable[P, R]], typing.Callable[P, R]]:
+    includes = _to_tuple(includes)
+    excludes = _to_tuple(excludes)
+    retry_status_codes = _to_tuple(retry_status_codes)
 
     def decorator(func: typing.Callable[P, R]) -> typing.Callable[P, R]:
         logger = logging.getLogger(func.__module__)
 
         def state_for(kwargs: typing.Any) -> _RetryState:
             cfg = _apply_retry_override(
-                kwargs.pop("retry", None),
+                kwargs.pop("retry") if isinstance(kwargs.get("retry"), Retry) else None,
                 max_retries,
                 initial_delay,
                 exponential_base,

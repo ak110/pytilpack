@@ -41,9 +41,13 @@ def run_in_thread[**P, R](
     @functools.wraps(func)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         ctx = contextvars.copy_context()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
             future = pool.submit(ctx.run, lambda: asyncio.run(func(*args, **kwargs)))
-            return await asyncio.wrap_future(future)
+        finally:
+            # pyfltr: allow-comment 投入済みの処理は最後まで動く。終了を待つと、キャンセル時にイベントループが止まる。
+            pool.shutdown(wait=False)
+        return await asyncio.wrap_future(future)
 
     return wrapper
 
