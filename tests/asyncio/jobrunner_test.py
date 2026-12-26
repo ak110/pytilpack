@@ -386,3 +386,53 @@ async def test_shutdown_cancels_job_again() -> None:
         job.finish.set()
         task.cancel()
         await asyncio.gather(task, *runner.tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_shutdown_waits_for_notification_and_cleanup() -> None:
+    notifying = asyncio.Event()
+    notified = asyncio.Event()
+    cleaning = asyncio.Event()
+    cleaned = asyncio.Event()
+    events: list[str] = []
+
+    class SlowJob(EventJob):
+        @typing.override
+        async def on_finished(self) -> None:
+            notifying.set()
+            await notified.wait()
+            events.append("notified")
+
+        @typing.override
+        async def on_finally(self) -> None:
+            cleaning.set()
+            await cleaned.wait()
+            events.append("cleaned")
+
+    runner = JobRunner(max_job_concurrency=1)
+    job = SlowJob()
+    job.finish.set()
+    runner.queue.put(job)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        group.create_task(runner.run())
+        await notifying.wait()
+        runner.shutdown()
+        drain = group.create_task(runner.graceful_shutdown())
+        try:
+            await asyncio.sleep(0)
+            assert not cleaning.is_set()
+            notified.set()
+            await cleaning.wait()
+            assert events == ["notified"]
+            runner.shutdown()
+            await asyncio.sleep(0)
+            assert runner.tasks and not any(task.done() for task in runner.tasks)
+            assert runner.semaphore.locked()
+            assert not drain.done()
+        finally:
+            notified.set()
+            cleaned.set()
+    assert events == ["notified", "cleaned"]
+    assert job.status == "finished"
+    assert not runner.tasks
+    assert not runner.semaphore.locked()

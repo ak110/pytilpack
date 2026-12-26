@@ -45,6 +45,19 @@ class Job(metaclass=abc.ABCMeta):
         del self  # noqa
 
 
+async def _wait_callback(callback: typing.Coroutine[typing.Any, typing.Any, None]) -> None:
+    task = asyncio.create_task(callback)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    task.result()
+    if cancelled:
+        raise asyncio.CancelledError
+
+
 class _RunnerPhase(enum.Enum):
     POLLING = enum.auto()
     DRAINING = enum.auto()
@@ -118,7 +131,7 @@ class JobRunner(metaclass=abc.ABCMeta):
                 await self._notify_job(job, "finished")
         finally:
             try:
-                await asyncio.shield(job.on_finally())
+                await _wait_callback(job.on_finally())
             except Exception:
                 logger.warning("ジョブ終了処理エラー。同時実行数の枠を解放して処理を続ける。on_finally()の実装を見直す")
 
@@ -130,7 +143,7 @@ class JobRunner(metaclass=abc.ABCMeta):
         job._finish(status)  # pylint: disable=protected-access
         callback = {"finished": job.on_finished, "canceled": job.on_canceled, "errored": job.on_errored}[status]
         try:
-            await asyncio.shield(callback())
+            await _wait_callback(callback())
         except Exception:
             logger.warning(
                 "ジョブの%s通知エラー。本体の結果を保持して終了処理を続ける。通知メソッドの実装を見直す",
