@@ -140,6 +140,29 @@ def test_fetch_url_status_error() -> None:
         pytilpack.htmlrag.fetch_url(url)
 
 
+@pytest.mark.parametrize("retry_after", ["1", "7", "8", "86400", "99999999", "9" * 400])
+def test_fetch_url_retry_after(retry_after: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = flask.Flask(__name__)
+    waits: list[float] = []
+
+    @app.get("/")
+    def page() -> flask.Response:
+        if not waits:
+            return flask.Response(status=429, headers={"Retry-After": retry_after})
+        return flask.Response("ok", mimetype="text/plain")
+
+    with pytilpack.flask.run(app, port=0) as port:
+        monkeypatch.setattr(pytilpack.functools.time, "sleep", waits.append)
+        url = f"http://127.0.0.1:{port}/"
+        if retry_after in ("1", "7"):
+            assert pytilpack.htmlrag.fetch_url(url) == "ok"
+            assert waits == [float(retry_after)]
+        else:
+            with pytest.raises(RuntimeError, match="Status: 429"):
+                pytilpack.htmlrag.fetch_url(url)
+            assert not waits
+
+
 def test_fetch_url_retry() -> None:
     with _serve(200, "text/plain", "ok", unavailable_count=1) as url:
         assert pytilpack.htmlrag.fetch_url(url) == "ok"

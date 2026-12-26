@@ -1,4 +1,14 @@
-__lazy_modules__ = ["collections.abc", "html", "httpx", "json", "pytilpack.functools", "re", "typing", "urllib.parse"]
+__lazy_modules__ = [
+    "collections.abc",
+    "html",
+    "httpx",
+    "json",
+    "pytilpack.functools",
+    "pytilpack.http",
+    "re",
+    "typing",
+    "urllib.parse",
+]
 
 import collections.abc
 import html
@@ -10,6 +20,7 @@ import urllib.parse
 import httpx
 
 import pytilpack.functools
+import pytilpack.http
 
 RETRY_STATUS_CODES = (408, 429, 500, 502, 503, 504, 529)
 
@@ -53,10 +64,17 @@ class SiteFetchError(RuntimeError):
     pass
 
 
+def _should_retry(exc: Exception) -> bool:
+    retry_after = pytilpack.http.get_retry_after_from_exception(exc)
+    # pyfltr: allow-comment 1回の待機を既定の再試行の合計時間（1秒、2秒、4秒）までにする。
+    return retry_after is None or retry_after <= 7
+
+
 @pytilpack.functools.retry(
     includes=(httpx.TransportError, httpx.HTTPStatusError),
     excludes=(httpx.UnsupportedProtocol,),
     retry_status_codes=RETRY_STATUS_CODES,
+    should_retry=_should_retry,
 )
 def request(
     method: typing.Literal["GET", "POST"],
