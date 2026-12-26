@@ -326,6 +326,29 @@ self.addEventListener("push", () => {});
 """
 
 
+_FORWARD_HANDLER_SCRIPT = """
+self.pytilpackTransport.setFetchHandler((event) => {
+  const {request} = event;
+  if (request.method === "POST") return new Response("<p id='updated'>handler</p>", {headers: {"content-type": "text/html"}});
+  return self.pytilpackTransport.fetch(request, {cache: "no-store"});
+});
+"""
+
+
+_FORWARD_NAVIGATION_SCRIPT = """
+self.pytilpackTransport.setFetchHandler((event) => {
+  if (event.request.mode === "navigate") return self.pytilpackTransport.fetch(event.request);
+});
+"""
+
+
+def _guide_fetch_handler() -> str:
+    guide = (pathlib.Path(__file__).parents[2] / "docs/guide/encrypted-transport.md").read_text(encoding="utf-8")
+    snippet = re.search(r"```javascript\n(self\.pytilpackTransport\.setFetchHandler\(.*?)```", guide, re.DOTALL)
+    assert snippet is not None
+    return snippet.group(1)
+
+
 def _make_site(
     prefix: str = "",
     service_worker_script: str | None = None,
@@ -641,8 +664,9 @@ async def _visit_referer_page(page, site: _Site) -> dict[str, str | None]:
 
 
 @pytest.mark.asyncio
-async def test_referer_hidden_outside_scope_and_preserved_inside() -> None:
-    site = _make_site(prefix="/app")
+@pytest.mark.parametrize("script", [None, _guide_fetch_handler(), _FORWARD_HANDLER_SCRIPT], ids=["none", "guide", "forward"])
+async def test_referer_hidden_outside_scope_and_preserved_inside(script: str | None) -> None:
+    site = _make_site(prefix="/app", service_worker_script=script)
     _add_referer_routes(site)
     async with _serve(site, "/app"):
         async with _browser(channel="chromium") as context:
@@ -1058,9 +1082,13 @@ async def test_cross_site_submission_page(locale: str, title: str) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("close_page", [True, False])
-async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bool) -> None:
-    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+@pytest.mark.parametrize(
+    ("close_page", "script"),
+    [(True, None), (False, None), (True, _FORWARD_NAVIGATION_SCRIPT)],
+    ids=["closed", "open", "closed-handler"],
+)
+async def test_stalled_reads_do_not_block_navigation(engine: str, close_page: bool, script: str | None) -> None:
+    site = _make_site(service_worker_script=script, exclude_paths=_EXCLUDE_WITH_FAVICON)
     async with _serve(site), _browser(engine=engine) as context:
         page = await _open_established(context, site)
         write, *reads = await _fill_connections(page, site)
@@ -1574,3 +1602,93 @@ async def test_redirect_to_unhandled_path_uses_plain_request(target: str, resend
             assert result == expected
         plain = [e.method for e in site.recorder.exchanges if e.path == target]
         assert plain == ["GET", "POST"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["", "/app"])
+async def test_fetch_handler_shows_cached_page_first(engine: str, prefix: str) -> None:
+    site = _make_site(prefix=prefix, service_worker_script=_guide_fetch_handler(), exclude_paths=_EXCLUDE_WITH_FAVICON)
+    release = threading.Event()
+    versions = iter(["first", "second", "third"])
+    release.set()
+
+    @site.app.route("/cached")
+    async def cached() -> str:
+        version = next(versions)
+        while not release.is_set():
+            await asyncio.sleep(0.02)
+        site.calls["cached"] += 1
+        return f"<h1 id='title'>MARK-{version}</h1>"
+
+    async with _serve(site, prefix), _browser(engine=engine) as context:
+        page = await _open_established(context, site, "/cached")
+        assert await page.text_content("#title") == "MARK-first"
+        await _wait_for_promise(page, "caches.open('pages').then((c) => c.match(location.href)).then(Boolean)")
+
+        release.clear()
+        await page.goto(site.base_url + "/cached")
+        assert await page.text_content("#title") == "MARK-first"
+        assert site.calls["cached"] == 1
+
+        release.set()
+        await _wait_for_promise(
+            page,
+            "caches.open('pages').then((c) => c.match(location.href)).then((r) => r.text()).then((t) => t.includes('second'))",
+        )
+        await page.goto(site.base_url + "/cached")
+        assert await page.text_content("#title") == "MARK-second"
+        site.recorder.assert_hidden("MARK-first", "MARK-second")
+
+
+_FETCH_HANDLER_SCRIPT = """
+self.pytilpackTransport.setFetchHandler((event) => {
+  const {pathname} = new URL(event.request.url);
+  if (pathname === "/answered") return new Response("from-handler");
+  if (pathname === "/api/count" || pathname === "/result") throw new Error("handler failed");
+});
+"""
+
+
+@pytest.mark.asyncio
+async def test_fetch_handler_passes_and_fails() -> None:
+    site = _make_site(service_worker_script=_FETCH_HANDLER_SCRIPT)
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        result = await page.evaluate(
+            """async () => {
+                const text = async (...args) => (await fetch(...args)).text();
+                const json = {method: "POST", headers: {"content-type": "application/json"}, body: '{"value": "v"}'};
+                return {
+                    answered: await text("/answered"),
+                    passed: JSON.parse(await text("/api/json", json)).echo,
+                    failedRead: await text("/result?v=read"),
+                    failedUpdate: await text("/api/count", {method: "POST"}).catch((error) => error.name),
+                };
+            }"""
+        )
+        assert result == {
+            "answered": "from-handler",
+            "passed": "v-ECHO",
+            "failedRead": "<p id='result'>read</p>",
+            "failedUpdate": "TypeError",
+        }
+        assert site.calls["api_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_fetch_handler_keeps_cross_site_protection(engine: str) -> None:
+    site = _make_site(service_worker_script=_FORWARD_HANDLER_SCRIPT, exclude_paths=_EXCLUDE_WITH_FAVICON)
+    _add_source_routes(site)
+    async with _serve(site), _foreign_site() as foreign, _browser(engine=engine) as context:
+        page = await _open_established(context, site)
+        await page.goto(foreign(site.base_url + "/source/update"))
+        async with page.expect_navigation() as navigation:
+            await page.click("#submit")
+        response = await navigation.value
+        assert response is not None and response.status == 403
+        assert await page.locator("#updated").count() == 0
+
+        await page.goto(foreign(site.base_url + "/source/update", method="get"))
+        await page.click("#submit")
+        await page.wait_for_selector("#updated")
+        assert site.received["update"][0] == "cross-site"

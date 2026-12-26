@@ -665,16 +665,46 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
     return url.href;
   }
 
+  function failure(request) {
+    return request.mode === "navigate" ? errorPage(fetchSite(request)) : Response.error();
+  }
+
+  let fetchHandler = null;
+  // pyfltr: allow-comment 登録された処理を待つ間に要求元の画面が閉じても参照元を求められるよう、待つ前に求め始める。
+  const referrers = new WeakMap();
+
+  function setFetchHandler(handler) {
+    if (typeof handler !== "function") throw new TypeError("pytilpack transport: fetch handler must be a function");
+    fetchHandler = handler;
+  }
+
   async function respond(event) {
+    const request = event.request;
+    if (isBlocked(request, fetchSite(request))) {
+      console.warn("pytilpack transport: cross-site submission blocked (see allow_cross_site_paths)");
+      return crossSitePage();
+    }
+    if (request.mode === "navigate") void releaseClosedClients();
+    if (fetchHandler) {
+      try {
+        referrers.set(request, originalReferrer(event));
+        const response = await fetchHandler(event);
+        if (response) return response;
+      } catch (error) {
+        console.error("pytilpack transport: fetch handler failed", error);
+        // pyfltr: allow-comment 登録された処理が送信した後に失敗した場合があるため、更新系の要求は送り直さない。
+        if (!isRead(request)) return failure(request);
+      }
+    }
+    return respondFromServer(event);
+  }
+
+  async function respondFromServer(event) {
     const request = event.request;
     try {
       const site = fetchSite(request);
-      if (isBlocked(request, site)) {
-        console.warn("pytilpack transport: cross-site submission blocked (see allow_cross_site_paths)");
-        return crossSitePage();
-      }
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
-      const referrer = await originalReferrer(event);
+      const referrer = await (referrers.get(request) ?? originalReferrer(event));
       const data = {
         method: request.method,
         url: request.url,
@@ -685,29 +715,31 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         clientId: event.clientId,
         order: ++requestCount,
       };
-      if (request.mode === "navigate") void releaseClosedClients();
       const response = await toResponse(await exchange(data, true), data);
       if (request.mode !== "navigate" || response.body === null) return response;
       const body = await response.arrayBuffer();
       return new Response(body, { status: response.status, headers: response.headers });
     } catch {
       console.warn("pytilpack transport: encrypted request failed");
-      return request.mode === "navigate" ? errorPage(fetchSite(request)) : Response.error();
+      return failure(request);
     }
   }
 
   // pyfltr: allow-comment Service Workerが自分で呼んだfetchはfetchイベントを起こさないため、取り込んだスクリプト向けに暗号化した送信の入口を公開する。
   async function transportFetch(input, init) {
     const request = new Request(input, init);
+    // pyfltr: allow-comment initを指定すると画面遷移の種類と送信元が消えるため、元の要求から別サイトかどうかを求める。
+    const site = fetchSite(input instanceof Request ? input : request);
     if (!shouldHandle(request)) return fetch(request);
     if (request.signal.aborted) throw request.signal.reason;
     try {
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
-      const referrer = /^https?:/.test(request.referrer) ? request.referrer : null;
+      const original = init?.referrer === undefined ? await referrers.get(input) : undefined;
+      const referrer = original ?? (/^https?:/.test(request.referrer) ? request.referrer : null);
       const data = {
         method: request.method,
         url: request.url,
-        headers: innerHeaders(request, referrer, fetchSite(request)),
+        headers: innerHeaders(request, referrer, site),
         body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
         redirect: request.redirect,
         mode: request.mode,
@@ -721,7 +753,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
     }
   }
 
-  self.pytilpackTransport = Object.freeze({ fetch: transportFetch });
+  self.pytilpackTransport = Object.freeze({ fetch: transportFetch, setFetchHandler });
 
   self.addEventListener("message", (event) => {
     if (event.data?.type === RELEASE_READS_MESSAGE) releaseReads(() => true);

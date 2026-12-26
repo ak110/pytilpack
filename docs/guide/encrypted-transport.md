@@ -170,7 +170,8 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app, service_worker_script_fil
 ```
 
 - 取り込んだ処理の`push`・`notificationclick`などのイベントは動く。
-  `fetch`イベントはミドルウェアの処理が先に応答するため、取り込んだ処理の`fetch`の応答は使われない。
+  暗号化の対象の要求では、ミドルウェアの処理が先に応答するため、取り込んだ処理の`fetch`イベントの応答は使われない。
+  先に応答したい時は`self.pytilpackTransport.setFetchHandler`を使う（下の「サーバーより先に応答する」）。
 - 取り込んだ処理から自分のサーバーへ要求を送る時は、`fetch`の代わりに`self.pytilpackTransport.fetch`を使う（下の「取り込んだ処理からの要求」）。
 - `importScripts`による取り込みは使わない。
   `importScripts`の取得はService Workerを経由しないため、ミドルウェアが拒否する（下の「保護の範囲」）。
@@ -209,9 +210,41 @@ self.addEventListener("pushsubscriptionchange", (event) => {
 - 鍵の変更とpytilpackの更新による形式のバージョンの不一致は、画面からの要求と同じく自動で再送する。
   リダイレクトも`redirect`の指定どおりに扱う。
 - 通信の失敗は`TypeError`で拒否する（`fetch`のネットワークエラーと同じ）。更新系の要求が二重に実行されないよう、自動では再送しない。
-- 要求の`Referer`は付けない（`referrer`へURLを明示した時だけ付ける）。
+- 要求の`Referer`は付けない（`referrer`へURLを明示した時と、下の「サーバーより先に応答する」の関数が受け取った`event.request`を渡した時だけ付ける）。
 - 応答を読み終えるまでService Workerが止まらないよう、イベントの処理の中では`event.waitUntil`へ渡す。
 - 解除モード（`uninstall=True`）では取り込んだ処理も読み込まれない。
+
+#### サーバーより先に応答する
+
+端末に控えた画面をサーバーの応答より先に出すなど、暗号化の対象の要求へアプリが先に応答したい時は、取り込んだ処理の最上位で`self.pytilpackTransport.setFetchHandler`に関数を登録する。
+関数は要求ごとに`fetch`イベントを受け取り、`Response`を返すとそれが応答になる。
+何も返さなければ、ミドルウェアが通常どおり暗号化してサーバーへ送る。どちらも`Promise`で返せる。
+
+次の例は、控えた画面をすぐに出し、裏でサーバーから取り直して次回に備える。
+
+```javascript
+self.pytilpackTransport.setFetchHandler(async (event) => {
+  const { request } = event;
+  if (request.mode !== "navigate" || request.method !== "GET") return;
+  const cache = await caches.open("pages");
+  const cached = await cache.match(request);
+  const latest = self.pytilpackTransport.fetch(request).then(async (response) => {
+    if (response.ok) await cache.put(request, response.clone());
+    return response;
+  });
+  event.waitUntil(latest.catch(() => {}));
+  return cached ?? latest;
+});
+```
+
+- 応答は`event.respondWith`ではなく戻り値で渡す。
+- 登録できる関数は1つで、もう一度登録すると置き換わる。
+- 控えた画面は復号した内容のまま端末に残る。ログインが要る画面を控える時は、ログアウトの応答を受け取った後に`caches.delete`で消す。
+- 関数が失敗すると、GETとHEADはミドルウェアが通常どおりサーバーへ送る。
+  POSTなどは、二重に実行されないよう送り直さず、通信の失敗として扱う。
+- 本文のある要求を通常の処理へ渡す時は、`event.request.clone()`から本文を読む。
+- `exclude_paths`のパスなど暗号化の対象外の要求と、ミドルウェアが拒否する別のサイトからの送信では呼ばれない。
+  対象外の要求には、取り込んだ処理の通常の`fetch`イベントで応答できる。
 
 ### SharedWorkerとDedicated Worker
 
