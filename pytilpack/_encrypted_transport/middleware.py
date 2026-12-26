@@ -10,6 +10,7 @@ __lazy_modules__ = [
     "os",
     "pathlib",
     "pytilpack._encrypted_transport",
+    "re",
     "typing",
     "urllib.parse",
 ]
@@ -24,6 +25,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import typing
 import urllib.parse
 
@@ -70,6 +72,7 @@ _INNER_IGNORED_HEADERS = frozenset(
     {b"cookie", b"host", b"content-length", b"transfer-encoding", b"accept-encoding", b"connection", b"keep-alive"}
 )
 _RESPONSE_HOP_HEADERS = frozenset({b"content-length", b"transfer-encoding", b"connection", b"keep-alive"})
+_HTTP_TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 _NAVIGATION_DESTINATIONS = frozenset({b"document", b"embed", b"frame", b"iframe", b"object"})
 
 
@@ -362,7 +365,7 @@ class EncryptedTransportMiddleware:
             return
         inner_scope = _inner_scope(scope, inner, root)
         if inner_scope is None:
-            await self._send_text(send, 400, "invalid request target\n", "text/plain; charset=utf-8")
+            await self._send_text(send, 400, "invalid request\n", "text/plain; charset=utf-8")
             return
         await self._run_inner(inner_scope, inner.content, receive, send, decapsulator, root)
 
@@ -464,6 +467,8 @@ def _is_cross_site(scope: Scope) -> bool:
 
 
 def _inner_scope(scope: Scope, inner: bhttp.Request, root: str) -> Scope | None:
+    if not _HTTP_TOKEN.fullmatch(inner.method):
+        return None
     target = inner.path.decode("latin-1")
     if not target.startswith("/"):
         return None

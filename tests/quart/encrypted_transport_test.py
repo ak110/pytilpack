@@ -350,6 +350,31 @@ async def test_rejects_without_calling_app() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "request_",
+    [
+        pytest.param(_request(b"/echo", method=b"\xff"), id="method-non-ascii"),
+        pytest.param(_request(b"/echo", method=b""), id="method-empty"),
+        pytest.param(_request(b"/echo", method=b"GET /x"), id="method-space"),
+        pytest.param(_request(b"/echo", method=b"GET\n"), id="method-newline"),
+    ],
+)
+async def test_invalid_inner_request_rejected(request_: bhttp.Request) -> None:
+    app, transport, _ = _make_app()
+    config = await (await app.test_client().get("/__transport/config")).get_json()
+    called = False
+
+    async def inner_app(*_: typing.Any) -> None:
+        nonlocal called
+        called = True
+
+    transport.app = inner_app
+    _, response = await _post_encrypted(app, config, request_)
+    assert response.status_code == 400
+    assert not called
+
+
+@pytest.mark.asyncio
 async def test_set_cookie_path(caplog: pytest.LogCaptureFixture) -> None:
     app, _, _ = _make_app()
     config = await (await app.test_client().get("/__transport/config")).get_json()
