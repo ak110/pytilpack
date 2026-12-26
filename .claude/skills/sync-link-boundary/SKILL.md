@@ -1,5 +1,5 @@
 ---
-verified-digest: 21d14b46e96083cd55fdd5d4811cd6727114d850166248ecfd063bc7c7c26cda
+verified-digest: bf4c0dfd5cb6beda963e99588422e87d66681d7ba533edae97bf41c41e214554
 name: sync-link-boundary
 user-invocable: false
 description: pathlib.syncとsync CLIのリンク処理、削除、ルートの重なりを変えたときに、コピー先の境界を網羅検査する。

@@ -1,8 +1,8 @@
-__lazy_modules__ = ["argparse", "pathlib", "pytilpack.pathlib"]
+__lazy_modules__ = ["argparse", "pytilpack.cli", "pytilpack.pathlib"]
 
 import argparse
-import pathlib
 
+import pytilpack.cli
 import pytilpack.pathlib
 
 
@@ -15,12 +15,12 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "src",
         help="コピー元のパス",
-        type=str,
+        type=pytilpack.cli.required_path,
     )
     parser.add_argument(
         "dst",
         help="コピー先のパス",
-        type=str,
+        type=pytilpack.cli.required_path,
     )
     parser.add_argument(
         "--delete",
@@ -36,7 +36,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 def run(args: argparse.Namespace) -> None:
     pytilpack.pathlib.sync(
-        pathlib.Path(args.src),
-        pathlib.Path(args.dst),
+        args.src,
+        args.dst,
         delete=args.delete,
     )

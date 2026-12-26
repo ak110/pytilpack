@@ -1,11 +1,46 @@
 import importlib.metadata
 import logging
+import os
+import pathlib
 import subprocess
 import sys
 
 import pytest
 
 import pytilpack.cli.main
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["delete-old-files", "", "--days=7"],
+        ["delete-old-files", "--days=7"],
+        ["delete-empty-dirs", ""],
+        ["delete-empty-dirs"],
+        ["sync", "../peer", "", "--delete"],
+        ["sync", "", "../peer", "--delete"],
+        ["sync", "../peer", "--delete"],
+        ["sync", "--delete"],
+    ],
+)
+def test_missing_path_preserves_files(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
+    work = tmp_path / "work"
+    peer = tmp_path / "peer"
+    (work / "empty").mkdir(parents=True)
+    peer.mkdir()
+    (work / "old").write_bytes(b"old")
+    os.utime(work / "old", (1, 1))
+    (peer / "other").write_bytes(b"other")
+    monkeypatch.chdir(work)
+
+    with pytest.raises(SystemExit) as error:
+        pytilpack.cli.main.main(argv)
+    assert error.value.code == 2
+    assert set(work.iterdir()) == {work / "empty", work / "old"}
+    assert (work / "empty").is_dir()
+    assert (work / "old").read_bytes() == b"old"
+    assert list(peer.iterdir()) == [peer / "other"]
+    assert (peer / "other").read_bytes() == b"other"
 
 
 def test_main_version(capsys) -> None:

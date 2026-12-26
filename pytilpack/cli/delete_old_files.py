@@ -1,9 +1,9 @@
-__lazy_modules__ = ["argparse", "datetime", "pathlib", "pytilpack.pathlib"]
+__lazy_modules__ = ["argparse", "datetime", "pytilpack.cli", "pytilpack.pathlib"]
 
 import argparse
 import datetime as dt
-import pathlib
 
+import pytilpack.cli
 import pytilpack.pathlib
 
 
@@ -15,7 +15,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "path",
-        type=str,
+        type=pytilpack.cli.required_path,
         help="対象のディレクトリパス",
     )
     parser.add_argument(
@@ -57,7 +57,7 @@ def _cutoff(value: str) -> dt.datetime:
 
 def run(args: argparse.Namespace) -> None:
     pytilpack.pathlib.delete_old_files(
-        pathlib.Path(args.path),
+        args.path,
         before=args.before,
         delete_empty_dirs=args.delete_empty_dirs,
         keep_root_empty_dir=args.keep_root_empty_dir,

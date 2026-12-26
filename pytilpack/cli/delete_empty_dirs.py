@@ -1,8 +1,8 @@
-__lazy_modules__ = ["argparse", "pathlib", "pytilpack.pathlib"]
+__lazy_modules__ = ["argparse", "pytilpack.cli", "pytilpack.pathlib"]
 
 import argparse
-import pathlib
 
+import pytilpack.cli
 import pytilpack.pathlib
 
 
@@ -14,7 +14,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "path",
-        type=str,
+        type=pytilpack.cli.required_path,
         help="対象のディレクトリパス",
     )
     parser.add_argument(
@@ -32,6 +32,6 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 def run(args: argparse.Namespace) -> None:
     pytilpack.pathlib.delete_empty_dirs(
-        pathlib.Path(args.path),
+        args.path,
         keep_root=args.keep_root,
     )
