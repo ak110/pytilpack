@@ -45,9 +45,12 @@ uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run <path>
 共通設定・`conftest.py`・依存のバージョン指定・ロックファイルなどで利用側を列挙しきれない場合も、CIとの重複を減らすため全体の実行に広げず列挙できた範囲を指定し、残りはCIで確かめる。
 手元で全体を確かめたい場合は`make test`を使ってよい。
 
-作業中のホストのCPUを占めないよう、次の2つは手元では起動せず、CIだけが確かめる。
+ホストのCPUを占めないよう、作業中の検証と`make test`では`pylint`と実ブラウザーの試験を省く。
+実ブラウザーの試験（`tests/quart/encrypted_transport_browser_test.py`）はCIで実行する。
+`EncryptedTransport`かこの試験を直す時は、関係する試験を`uv run --frozen pytest <ファイル>::<試験名>`で指定して動かす。
 
-- `pylint`: 指摘を手元で直す時は、上のコマンドに`--enable=pylint`を足す。
-- 実ブラウザーの試験（`tests/quart/encrypted_transport_browser_test.py`）: `EncryptedTransport`かこの試験を直す時は、関係する試験を`uv run --frozen pytest <ファイル>::<試験名>`で指定して動かす。
+公開へ渡す前に、変更したPythonファイルだけにまとめて1回`pylint`をかけ、指摘を直す。
+レーンでは`atk lane submit --run-verification`で取り込み時に実行する。
+レーンを使わずに`.py`ファイルを変更した時は、上の`pyfltr run`に`--commands=pylint --enable=pylint`を足し、変更した`.py`ファイルだけを渡す。
 
 コミット時にはフックで`pyfltr fast`が動く。

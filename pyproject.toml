@@ -176,12 +176,19 @@ source = "vcs"
 [tool.hatch.build.targets.wheel]
 packages = ["pytilpack"]
 
+[tool.agent-toolkit.lane-integration]
+# atk lane submitが末尾に統合先のコミットIDを渡す。
+verification = [
+    "uvx", "--exclude-newer-package", "pyfltr2=false", "--from", "pyfltr2", "pyfltr", "run",
+    "--commands=pylint", "--enable=pylint", "--changed-since",
+]
+
 [tool.pyfltr]
 pytest-impact-selection = true
 preset = "latest"
 python = true
 ty = true
-# 所要時間が長いため手元では起動せず、CIの静的解析のジョブが`--enable=pylint`で実行する。
+# 所要時間が長いため、公開前は差分だけ、CIの静的解析では全件を`--enable=pylint`で調べる。
 pylint = false
 # tyは型推論が発展途上のため、サードパーティの型定義やParamSpec周りの偽陽性を抑制する
 ty-args = [
