@@ -147,6 +147,43 @@ def test_check_html_reparsed_bytes(file_like: bool, caplog: pytest.LogCaptureFix
             "/home",
             "https://example.com/path",
         ),
+        *[
+            (target, "https://example.com", "/home", "/home")
+            for target in (
+                "//evil.com",
+                "///evil.com",
+                "////evil.com",
+                "/\\evil.com",
+                "\\/evil.com",
+                "\\\\evil.com",
+                "https:evil.com",
+                "https:/evil.com",
+                "https:///evil.com",
+                "https:\\\\evil.com",
+                "HTTPS:evil.com",
+                "http:///evil.com",
+                "/\t/evil.com",
+                "/\n/evil.com",
+                "/\t\\evil.com",
+                "ht\ntps:evil.com",
+                " ///evil.com",
+                "\x00/\\evil.com",
+            )
+        ],
+        ("http:evil.com", "http://example.com", "/home", "/home"),
+        *[
+            (target, "https://example.com", "/home", target)
+            for target in (
+                "/a//b",
+                "/a\\b",
+                "/a?next=///b",
+                "/a?next=https:b",
+                "/\x7fa",
+                "path",
+                "?q=1",
+                "https://example.com/a//b",
+            )
+        ],
     ],
 )
 def test_get_safe_url(target: str | None, host_url: str, default_url: str, expected: str) -> None:

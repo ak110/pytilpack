@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 
 _FORWARDED_PREFIX_ALLOWED = re.compile(r"^[a-zA-Z0-9\-_.~/:%@!$&'()*+,;=]*$")
 _CONTROL_CHAR = re.compile(r"[\x00-\x1f\x7f]")
+# pyfltr: allow-comment — ブラウザーは先頭の制御文字と空白、途中のタブと改行を捨て、``\``を``/``と読み、
+# pyfltr: allow-comment — http・httpsでは余分な``/``を無視する（https://url.spec.whatwg.org/#url-parsing）。
+_URL_IGNORED = re.compile(r"^[\x00-\x20]+|[\t\n\r]")
+_AMBIGUOUS_URL = re.compile(r"[/\\]{2}|https?:(?!//[^/\\])", re.IGNORECASE)
 
 
 def get_trusted_header_value(values: typing.Iterable[str], trusted_hops: int) -> str | None:
@@ -162,7 +166,11 @@ def get_safe_url(target: str | None, host_url: str, default_url: str) -> str:
         return default_url
     ref_url = urllib.parse.urlparse(host_url)
     test_url = urllib.parse.urlparse(urllib.parse.urljoin(host_url, target))
-    if test_url.scheme not in ("http", "https") or ref_url.netloc != test_url.netloc:
+    if (
+        _AMBIGUOUS_URL.match(_URL_IGNORED.sub("", target))
+        or test_url.scheme not in ("http", "https")
+        or ref_url.netloc != test_url.netloc
+    ):
         logger.warning("Invalid next url. Redirecting to default_url instead (no action needed).")
         return default_url
     return target
