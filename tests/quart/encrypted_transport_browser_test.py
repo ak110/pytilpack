@@ -70,7 +70,6 @@ class _Recorder:
         self.fault: str | None = None
         self.resume = False
         self.config_stalls: list[str] = []
-        self.on_next_post: typing.Callable[[], None] | None = None
 
     async def _stall(self, exchange: _Exchange, receive: typing.Any) -> list[dict[str, typing.Any]] | None:
         messages = [await receive()]
@@ -97,9 +96,6 @@ class _Recorder:
             scope = dict(scope, headers=headers)
         exchange = _Exchange(scope["method"], path, scope["query_string"], headers)
         self.exchanges.append(exchange)
-        if self.on_next_post is not None and exchange.method == "POST" and path.endswith("/__transport"):
-            self.on_next_post()
-            self.on_next_post = None
 
         async def recording_receive():
             message = await receive()
@@ -164,14 +160,6 @@ class _Site:
 
     def use_middleware(self, enabled: bool) -> None:
         self.recorder.target = self.transport if enabled else self.raw_app
-
-    def update_version_on_next_post(self, version: str) -> None:
-        # pyfltr: allow-comment ブラウザは画面遷移の後にService Workerの更新を自動で確かめる。
-        # pyfltr: allow-comment 先に版を変えると、試験が送る前にWorkerが入れ替わることがある。
-        def update() -> None:
-            self.transport.protocol_version = version
-
-        self.recorder.on_next_post = update
 
 
 _SHARED_WORKER = """
@@ -1206,7 +1194,7 @@ async def test_resend_after_key_change_and_version_mismatch() -> None:
         assert await page.evaluate(count) == {"count": 1}
         assert len(site.recorder.transport_posts()) == posts_before + 2
 
-        site.update_version_on_next_post("2")
+        site.transport.protocol_version = "2"
         posts_before = len(site.recorder.transport_posts())
         assert await page.evaluate(count) == {"count": 2}
         assert len(site.recorder.transport_posts()) == posts_before + 2
@@ -1220,8 +1208,8 @@ async def test_uninstall_and_removal() -> None:
         page = await _open_established(context, site)
         site.transport.uninstall = True
         await page.goto(site.base_url + "/")
+        await page.wait_for_function("navigator.serviceWorker.getRegistrations().then((r) => r.length === 0)")
         await page.wait_for_function("navigator.serviceWorker.controller === null")
-        await _wait_for_promise(page, "navigator.serviceWorker.getRegistrations().then((r) => r.length === 0)")
         count = len(site.recorder.exchanges)
         await page.goto(site.base_url + "/search?q=plain")
         assert await page.text_content("#search") == "plain"
@@ -1398,18 +1386,10 @@ async def test_send_on_leave_during_uninstall(engine: str) -> None:
         assert site.received["draft"] == ("MARK-LEAVE-BODY", "text/x-leave")
 
 
-async def _wait_for_promise(page, expression: str) -> None:
-    # pyfltr: allow-comment page.wait_for_functionは、式がPromiseを返すと、結果を待たずに成立とみなす。
-    async with asyncio.timeout(20):
-        while not await page.evaluate(expression):
-            await asyncio.sleep(0.02)
-
-
 async def _wait_worker_activated(page) -> None:
-    await _wait_for_promise(
-        page,
+    await page.wait_for_function(
         """navigator.serviceWorker.getRegistration().then(
-            (r) => Boolean(r && !r.installing && !r.waiting && r.active && r.active.state === "activated"))""",
+            (r) => Boolean(r && !r.installing && !r.waiting && r.active && r.active.state === "activated"))"""
     )
 
 
@@ -1417,19 +1397,10 @@ async def _transport_fetch_in_worker(page, action: str) -> typing.Any:
     return await page.evaluate(
         """async (action) => {
             const registration = await navigator.serviceWorker.getRegistration();
-            const worker = registration.active;
-            return new Promise((resolve, reject) => {
-                const timer = setTimeout(() => {
-                    const {installing, waiting, active} = registration;
-                    const states = [worker, installing, waiting, active].map((w) => w?.state ?? "none").join("/");
-                    reject(new Error(`no reply: action=${action} target/installing/waiting/active=${states}`));
-                }, 40000);
+            return new Promise((resolve) => {
                 const channel = new MessageChannel();
-                channel.port1.onmessage = (m) => {
-                    clearTimeout(timer);
-                    resolve(m.data);
-                };
-                worker.postMessage({type: "test-transport-fetch", action}, [channel.port2]);
+                channel.port1.onmessage = (m) => resolve(m.data);
+                registration.active.postMessage({type: "test-transport-fetch", action}, [channel.port2]);
             });
         }""",
         action,
@@ -1465,7 +1436,7 @@ async def test_service_worker_script_request_resend_redirect_abort() -> None:
         assert await _transport_fetch_in_worker(page, "count") == {"count": 1}
         assert len(site.recorder.transport_posts()) == posts_before + 2
 
-        site.update_version_on_next_post("2")
+        site.transport.protocol_version = "2"
         posts_before = len(site.recorder.transport_posts())
         assert await _transport_fetch_in_worker(page, "count") == {"count": 2}
         assert len(site.recorder.transport_posts()) == posts_before + 2
@@ -1481,7 +1452,7 @@ async def test_service_worker_script_request_resend_redirect_abort() -> None:
         assert result["error"] == "AbortError", result
         assert result["elapsed"] < 5000
 
-        site.update_version_on_next_post("3")
+        site.transport.protocol_version = "3"
         result = await _transport_fetch_in_worker(page, "abort")
         assert result["error"] == "AbortError", result
         assert result["elapsed"] < 5000
@@ -1496,7 +1467,7 @@ async def test_transport_fetch_releases_request(resend: bool) -> None:
         page = await _open_established(context, site)
         await _wait_worker_activated(page)
         if resend:
-            site.update_version_on_next_post("2")
+            site.transport.protocol_version = "2"
         result = await _transport_fetch_in_worker(page, "cleanup")
         assert result == {"count": {"count": 1}, "completed": [0], "error": "AbortError", "inflight": [0]}
         assert site.calls["api_count"] == 1
@@ -1526,7 +1497,7 @@ async def test_redirect_to_unhandled_path_uses_plain_request(target: str, resend
         ):
             await _wait_worker_activated(page)
             if resend:
-                site.update_version_on_next_post(version)
+                site.transport.protocol_version = version
             result = await page.evaluate(
                 """(status) => fetch(`redirect/${status}`, {method: "POST", headers: {"x-marker": "m"}, body: "text"})
                     .then((r) => r.json())""",
