@@ -126,3 +126,28 @@ async def test_run_in_thread_cancel_does_not_block_loop() -> None:
     finally:
         release.set()
     assert await asyncio.to_thread(finished.wait, 10)
+
+
+def test_run_in_thread_cancelled_work_finishes_before_asyncio_run_returns() -> None:
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    @pytilpack.asyncio.run_in_thread
+    async def block() -> None:
+        started.set()
+        release.wait(timeout=10)
+        await asyncio.sleep(0.1)
+        finished.set()
+
+    async def main() -> None:
+        task = asyncio.ensure_future(block())
+        assert await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not finished.is_set()
+        release.set()
+
+    asyncio.run(main())
+    assert finished.is_set()

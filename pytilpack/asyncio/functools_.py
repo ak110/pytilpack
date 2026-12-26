@@ -47,7 +47,12 @@ def run_in_thread[**P, R](
         finally:
             # pyfltr: allow-comment 投入済みの処理は最後まで動く。終了を待つと、キャンセル時にイベントループが止まる。
             pool.shutdown(wait=False)
-        return await asyncio.wrap_future(future)
+        try:
+            return await asyncio.wrap_future(future)
+        except asyncio.CancelledError:
+            # pyfltr: allow-comment asyncio.runは、デフォルトのExecutorの終了を待つ。残る処理も待たせる。
+            _ = asyncio.get_running_loop().run_in_executor(None, pool.shutdown)
+            raise
 
     return wrapper
 

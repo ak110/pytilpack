@@ -28,7 +28,12 @@ async def parallel[T](
     finally:
         # pyfltr: allow-comment 投入済みの処理は最後まで動く。終了を待つと、イベントループが止まる。
         executor.shutdown(wait=False)
-    return list(await asyncio.wait_for(asyncio.gather(*tasks), timeout=timeout))
+    try:
+        return list(await asyncio.wait_for(asyncio.gather(*tasks), timeout=timeout))
+    except BaseException:
+        # pyfltr: allow-comment asyncio.runは、デフォルトのExecutorの終了を待つ。残る処理も待たせる。
+        _ = loop.run_in_executor(None, executor.shutdown)
+        raise
 
 
 async def parallel_for[T](func: typing.Callable[[int], typing.Coroutine[typing.Any, typing.Any, T]], n: int) -> list[T]:

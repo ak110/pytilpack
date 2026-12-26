@@ -97,3 +97,25 @@ async def test_parallel_cancel_does_not_run_queued() -> None:
     await asyncio.to_thread(workers[0].join, 10)
     assert not workers[0].is_alive()
     assert ran == ["running"]
+
+
+def test_parallel_remaining_work_finishes_before_asyncio_run_returns() -> None:
+    release = threading.Event()
+    finished: list[int] = []
+
+    async def fail() -> None:
+        raise RuntimeError("test")
+
+    async def work() -> None:
+        assert release.wait(timeout=10)
+        await asyncio.sleep(0.05)
+        finished.append(1)
+
+    async def main() -> None:
+        with pytest.raises(RuntimeError, match="test"):
+            await pytilpack.threadinga.parallel([fail, work, work, work], max_workers=2)
+        assert not finished
+        release.set()
+
+    asyncio.run(main())
+    assert len(finished) == 3
