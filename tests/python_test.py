@@ -205,6 +205,9 @@ def test_get_int():
     with pytest.raises(ValueError):
         get_int(data, "b")
     assert get_int(data, "b", errors="ignore") == 0
+    with pytest.raises(ValueError):
+        get_int({"a": True}, "a")
+    assert get_int({"a": True}, "a", 5, errors="ignore") == 5
 
 
 def test_get_str():
@@ -290,7 +293,9 @@ def test_convert_success(value, target_type, expected):
 
 @pytest.mark.parametrize(("value", "expected"), [(True, 1), (False, 0)])
 def test_convert_bool_to_int_value(value: bool, expected: int) -> None:
-    assert pytilpack.python.convert(value, int, -1) == expected
+    actual = pytilpack.python.convert(value, int, -1)
+    assert not isinstance(actual, bool)
+    assert actual == expected
 
 
 @pytest.mark.parametrize(

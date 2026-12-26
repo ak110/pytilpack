@@ -38,9 +38,10 @@ def check_range(  # pylint: disable=redefined-builtin
     min: int | float | None = None,
     max: int | float | None = None,
 ) -> None:
-    if min is not None and value < min:
+    # pyfltr: allow-comment NaNとの比較は常に偽になるため、範囲内であることを確かめる。
+    if min is not None and not value >= min:
         raise ValueError(f"値は{min}以上である必要があります。(実際: {value})")
-    if max is not None and value > max:
+    if max is not None and not value <= max:
         raise ValueError(f"値は{max}以下である必要があります。(実際: {value})")
 
 
@@ -65,7 +66,7 @@ def is_email(value: str) -> bool:
 
 def is_url(value: str) -> bool:
     parsed = urllib.parse.urlparse(value)
-    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    return parsed.scheme in ("http", "https") and bool(parsed.hostname)
 
 
 def is_match(value: str, pattern: str) -> bool:

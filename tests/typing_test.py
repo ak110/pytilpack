@@ -62,6 +62,16 @@ def test_get_literal_values(t, expected) -> None:
         (("a", "b", "c"), tuple[str], True),
         ((1, "a"), tuple[int], False),
         ((), tuple[int], True),
+        ((1, 2, 3), tuple[int, ...], True),
+        ((1, "a"), tuple[int, ...], False),
+        ((), tuple[int, ...], True),
+        ((1, "a"), tuple[int, str], True),
+        (("a", 1), tuple[int, str], False),
+        ((1,), tuple[int, str], False),
+        ((1, 2, 3), tuple[int, str], False),
+        ((1, "a", 2), tuple[int, str], False),
+        ({"a": 1}, typing.Dict, True),  # noqa: UP006
+        ([1], typing.Dict, False),  # noqa: UP006
         ({"a": 1, "b": 2}, dict[str, int], True),
         ({1: "a", 2: "b"}, dict[int, str], True),
         ({"a": 1, "b": "c"}, dict[str, int], False),
@@ -104,6 +114,9 @@ def test_literal() -> None:
     literal_bool = typing.Literal[True, False]
     assert pytilpack.typing.is_instance_safe(True, literal_bool) is True
     assert pytilpack.typing.is_instance_safe(False, literal_bool) is True
+    assert pytilpack.typing.is_instance_safe(1, literal_bool) is False
+    assert pytilpack.typing.is_instance_safe(True, literal_int) is False
+    assert pytilpack.typing.is_instance_safe(1.0, literal_int) is False
 
 
 def test_dataclass() -> None:

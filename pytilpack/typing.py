@@ -66,8 +66,11 @@ def is_instance(value: typing.Any, expected_type: typing.Any, path: str = "") ->
             _raise_type_error(value, expected_type, path)
         if not args:
             return True
-        elem_type = args[0]
-        for i, elem in enumerate(value):
+        # pyfltr: allow-comment `tuple[T]`は、`tuple[T, ...]`と同じ可変長として扱う。
+        elem_types = args if len(args) > 1 and args[1] is not Ellipsis else args[:1] * len(value)
+        if len(value) != len(elem_types):
+            _raise_type_error(value, expected_type, path)
+        for i, (elem, elem_type) in enumerate(zip(value, elem_types, strict=True)):
             elem_path = f"{path}[{i}]" if path else f"[{i}]"
             if not is_instance(elem, elem_type, elem_path):
                 return False
@@ -76,6 +79,8 @@ def is_instance(value: typing.Any, expected_type: typing.Any, path: str = "") ->
     if origin is dict:
         if not isinstance(value, dict):
             _raise_type_error(value, expected_type, path)
+        if not args:
+            return True
         key_type, val_type = args
         for k, v in value.items():
             key_path = f"{path}[{k!r}]" if path else f"[{k!r}]"
@@ -86,7 +91,7 @@ def is_instance(value: typing.Any, expected_type: typing.Any, path: str = "") ->
         return True
 
     if origin is typing.Literal:
-        if value not in args:
+        if not any(type(value) is type(arg) and value == arg for arg in args):
             _raise_type_error(value, expected_type, path)
         return True
 

@@ -50,6 +50,19 @@ def test_fromdict_forward_ref() -> None:
     assert result.child.b == "hello"
 
 
+def test_fromdict_none() -> None:
+
+    @dataclasses.dataclass
+    class Optional:
+        required: int | None
+        value: int | None = 10
+        nested: A | None = dataclasses.field(default_factory=lambda: A(1, "a"))
+
+    data = {"required": None, "value": None, "nested": None}
+    assert pytilpack.dataclasses.fromdict(Optional, data) == Optional(None, None, None)
+    assert pytilpack.dataclasses.fromdict(Optional, {"required": None}) == Optional(None)
+
+
 def test_asdict() -> None:
     x = Nested(A(1, "a"))
     assert pytilpack.dataclasses.asdict(x) == {"a": A(1, "a")}

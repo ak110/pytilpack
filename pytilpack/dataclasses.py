@@ -26,10 +26,8 @@ def fromdict(cls: "type[TDataClass]", data: dict[str, typing.Any]) -> "TDataClas
     field_types = typing.get_type_hints(cls)
     values: dict[str, typing.Any] = {}
     for k, v in data.items():
-        if v is None:
-            continue
         if k in field_types:
-            if dataclasses.is_dataclass(field_types[k]):
+            if v is not None and dataclasses.is_dataclass(field_types[k]):
                 values[k] = fromdict(field_types[k], v)  # type: ignore[arg-type]
             else:
                 values[k] = v

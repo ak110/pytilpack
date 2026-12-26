@@ -118,7 +118,7 @@ def class_field_comments(cls: typing.Any) -> dict[str, str | None]:
 def _get_typed[T](
     data: list | dict,
     key: str | int | list[str | int],
-    expected_type: type[T] | tuple[type[T], ...],
+    expected_type: type[T],
     default_value: T | None,
     errors: typing.Literal["strict", "ignore"],
     type_name: str,
@@ -128,11 +128,16 @@ def _get_typed[T](
     elif default_value is None and expected_type is dict:
         default_value = typing.cast(T, {})
     value = get(data, key, default_value, errors)
-    if isinstance(value, expected_type):
+    if _is_type(value, expected_type):
         return value
     if errors == "ignore":
         return typing.cast(T, default_value)
     raise ValueError(f"{_stringify_key(key)} is not {type_name}: {value!r}")
+
+
+# pyfltr: allow-comment `bool`は`int`のサブクラスのため、整数としては受け付けない。
+def _is_type[T](value: typing.Any, expected_type: type[T]) -> typing.TypeGuard[T]:
+    return isinstance(value, expected_type) and not (expected_type is int and isinstance(value, bool))
 
 
 def get_bool(
@@ -248,7 +253,7 @@ def convert[T](
     if value is None:
         return default_value
 
-    if isinstance(value, target_type):
+    if _is_type(value, target_type):
         return value
 
     if target_type is bool:

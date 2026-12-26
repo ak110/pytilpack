@@ -37,6 +37,10 @@ def test_is_email(value: str, expected: bool) -> None:
         ("ftp://example.com", False),
         ("://example.com", False),
         ("http://", False),
+        ("http://:80", False),
+        ("http://user@", False),
+        ("http://user@example.com:80", True),
+        ("http://[::1]:80", True),
     ],
 )
 def test_is_url(value: str, expected: bool) -> None:
@@ -96,6 +100,9 @@ def test_check_range() -> None:
         pytilpack.validator.check_range(0, min=1)
     with pytest.raises(ValueError):
         pytilpack.validator.check_range(11, max=10)
+    for bounds in ({"min": 0}, {"max": 10}, {"min": 0, "max": 10}):
+        with pytest.raises(ValueError):
+            pytilpack.validator.check_range(float("nan"), **bounds)
 
 
 def test_check_email_url() -> None:
