@@ -72,22 +72,22 @@ def generator(interval: float = 15) -> typing.Callable:
 
                     while True:
                         delay = interval - (loop.time() - last_msg_time)
-                        try:
-                            msg = await asyncio.wait_for(
-                                asyncio.shield(next_task),
-                                timeout=max(0.0, delay),
-                            )
-                            if isinstance(msg, SSE):
-                                yield str(msg)
-                            else:
-                                yield msg.rstrip("\n") + "\n\n"
-                            last_msg_time = loop.time()
-                            next_task = loop.create_task(_anext(iterator))
-                        except TimeoutError:
+                        done, _ = await asyncio.wait({next_task}, timeout=max(0.0, delay))
+                        if not done:
                             yield ": ping\n\n"
                             last_msg_time = loop.time()
+                            continue
+                        completed, next_task = next_task, None
+                        try:
+                            msg = completed.result()
                         except StopAsyncIteration:
                             break
+                        if isinstance(msg, SSE):
+                            yield str(msg)
+                        else:
+                            yield msg.rstrip("\n") + "\n\n"
+                        last_msg_time = loop.time()
+                        next_task = loop.create_task(_anext(iterator))
                 except GeneratorExit:
                     logger.info("SSE切断[1]")
                     raise

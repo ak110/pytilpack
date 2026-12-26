@@ -133,3 +133,18 @@ async def test_generator_cancel_caller() -> None:
     with pytest.raises(asyncio.CancelledError):
         await next_message
     assert cleanup_called
+
+
+@pytest.mark.asyncio
+async def test_generator_propagates_source_timeout() -> None:
+    @pytilpack.sse.generator()
+    async def generate() -> typing.AsyncGenerator[str, None]:
+        yield "data: first"
+        raise TimeoutError("source")
+
+    messages = generate()
+    assert await anext(messages) == "data: first\n\n"
+    with pytest.raises(TimeoutError, match="source"):
+        await anext(messages)
+    with pytest.raises(StopAsyncIteration):
+        await anext(messages)
