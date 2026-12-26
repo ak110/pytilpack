@@ -330,3 +330,46 @@ def test_explore_states_error() -> None:
     assert result.violation.kind == "error"
     assert result.violation.trace == ("to1", "to2")
     assert isinstance(result.violation.exception, RuntimeError)
+
+
+def test_independence_failure_stops_actors() -> None:
+    started: list[threading.Thread] = []
+    stopped: list[threading.Thread] = []
+
+    def actor() -> None:
+        started.append(threading.current_thread())
+        try:
+            mc.step("x", write=True)
+            mc.step("x", write=True)
+        finally:
+            stopped.append(threading.current_thread())
+
+    def fail(_a: mc.Step, _b: mc.Step) -> bool:
+        raise ValueError("independent")
+
+    explorer = mc.ThreadExplorer({"a": actor, "b": actor}, independent=fail)
+    with pytest.raises(ValueError, match="independent"):
+        list(explorer)
+    assert started and set(started) == set(stopped)
+    assert not any(thread.is_alive() for thread in started)
+
+
+def test_start_failure_stops_previous_actor(monkeypatch: pytest.MonkeyPatch) -> None:
+    stopped = threading.Event()
+    start = threading.Thread.start
+
+    def start_first(thread: threading.Thread) -> None:
+        if thread.name == "modelcheck-b":
+            raise RuntimeError("start failed")
+        start(thread)
+
+    def actor() -> None:
+        try:
+            mc.step("x", write=True)
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(threading.Thread, "start", start_first)
+    with pytest.raises(RuntimeError, match="start failed"):
+        list(mc.ThreadExplorer({"a": actor, "b": actor}))
+    assert stopped.is_set()

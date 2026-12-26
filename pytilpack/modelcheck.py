@@ -190,14 +190,28 @@ class ThreadExplorer:
         names = list(self.actors)
         ctx = _RunContext(names, self.step_timeout)
         threads: dict[str, threading.Thread] = {}
+        try:
+            return self._drive(ctx, threads, prefix, schedule)
+        except BaseException as error:
+            if not ctx.aborted:
+                unfinished = _abort(ctx, threads, self.step_timeout)
+                if unfinished:
+                    self._failed = True
+                    raise StepTimeoutError(unfinished[0], ctx.trace, unfinished) from error
+            raise
+
+    def _drive(
+        self, ctx: "_RunContext", threads: dict[str, threading.Thread], prefix: list["_Node"], schedule: list[str] | None
+    ) -> tuple[ThreadRun, list["_Node"]]:
+        names = list(ctx.status)
         for name in names:
             thread = threading.Thread(
                 target=_actor_main, args=(ctx, name, self.actors[name]), name=f"modelcheck-{name}", daemon=True
             )
-            threads[name] = thread
             with ctx.cond:
                 ctx.status[name] = "running"
             thread.start()
+            threads[name] = thread
             if not ctx.wait_parked(name):
                 self._fail(ctx, threads, name)
 
@@ -221,22 +235,14 @@ class ThreadExplorer:
             if schedule is not None:
                 chosen = schedule[depth] if depth < len(schedule) else enabled[0]
                 if chosen not in enabled:
-                    self._abort_and_raise(
-                        ctx,
-                        threads,
-                        ValueError(f"選択の列の{depth}番目の主体 {chosen!r} は選択できない。選択できる主体: {list(enabled)}"),
-                    )
+                    raise ValueError(f"選択の列の{depth}番目の主体 {chosen!r} は選択できない。選択できる主体: {list(enabled)}")
             elif depth < len(prefix):
                 node = prefix[depth]
                 if node.enabled != enabled or node.keys != _pending_keys(pending):
-                    self._abort_and_raise(
-                        ctx,
-                        threads,
-                        NondeterminismError(
-                            f"同じ選択の列の再実行で{depth}番目の選択点の候補が変わった。"
-                            f"前回: {node.keys}、今回: {_pending_keys(pending)}。"
-                            f"準備処理が環境を毎回同じ状態に作り直しているか、主体の処理が決定的かを確かめてください"
-                        ),
+                    raise NondeterminismError(
+                        f"同じ選択の列の再実行で{depth}番目の選択点の候補が変わった。"
+                        f"前回: {node.keys}、今回: {_pending_keys(pending)}。"
+                        f"準備処理が環境を毎回同じ状態に作り直しているか、主体の処理が決定的かを確かめてください"
                     )
                 chosen = node.chosen
                 sleep = node.sleep
@@ -270,9 +276,7 @@ class ThreadExplorer:
             depth += 1
 
         if schedule is not None and depth < len(schedule):
-            self._abort_and_raise(
-                ctx, threads, ValueError(f"選択の列が実行より長い。実行した選択は{depth}個、指定は{len(schedule)}個")
-            )
+            raise ValueError(f"選択の列が実行より長い。実行した選択は{depth}個、指定は{len(schedule)}個")
         if blocked:
             unfinished = _abort(ctx, threads, self.step_timeout)
             if unfinished:
@@ -296,13 +300,6 @@ class ThreadExplorer:
         self._failed = True
         unfinished = _abort(ctx, threads, self.step_timeout)
         raise StepTimeoutError(actor, ctx.trace, unfinished)
-
-    def _abort_and_raise(self, ctx: "_RunContext", threads: dict[str, threading.Thread], error: Exception) -> typing.NoReturn:
-        unfinished = _abort(ctx, threads, self.step_timeout)
-        if unfinished:
-            self._failed = True
-            raise StepTimeoutError(unfinished[0], ctx.trace, unfinished) from error
-        raise error
 
 
 @dataclasses.dataclass
