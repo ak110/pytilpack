@@ -74,12 +74,22 @@ def request(
     return r
 
 
+def _media_type(content_type: str) -> str:
+    return content_type.partition(";")[0].strip().lower()
+
+
+def is_html_content_type(content_type: str) -> bool:
+    return "html" in _media_type(content_type)
+
+
 def is_text_content_type(content_type: str) -> bool:
+    media_type = _media_type(content_type)
     return (
-        "html" in content_type
-        or content_type.startswith("text/")
-        or "application/xml" in content_type
-        or "application/json" in content_type
+        "html" in media_type
+        or media_type.startswith("text/")
+        or "application/xml" in media_type
+        or "application/json" in media_type
+        or media_type.endswith(("+json", "+xml"))
     )
 
 
@@ -100,21 +110,21 @@ class _Context:
     def get_text(self, url: str, accept: str = "*/*", allowed_content_types: tuple[str, ...] = ()) -> str:
         r = self.get(url, accept=accept)
         content_type = r.headers.get("Content-Type", "")
-        if not (is_text_content_type(content_type) or content_type.startswith(allowed_content_types)):
+        if not (is_text_content_type(content_type) or _media_type(content_type).startswith(allowed_content_types)):
             raise SiteFetchError(f"{url} は扱えない形式を返しました。Content-Type: {content_type}")
         return r.text
 
     def get_html(self, url: str) -> str:
         r = self.get(url, accept="text/html")
         content_type = r.headers.get("Content-Type", "")
-        if "html" not in content_type:
+        if not is_html_content_type(content_type):
             raise SiteFetchError(f"{url} はHTML以外を返しました。Content-Type: {content_type}")
         return self.clean_html(r.text)
 
     def get_json(self, url: str, accept: str = "application/json") -> typing.Any:
         r = self.get(url, accept=accept)
         content_type = r.headers.get("Content-Type", "")
-        if "json" not in content_type:
+        if "json" not in _media_type(content_type):
             raise SiteFetchError(f"{url} はJSON以外を返しました。Content-Type: {content_type}")
         return r.json()
 

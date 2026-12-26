@@ -106,7 +106,9 @@ def _serve(status: int, content_type: str | None, text: str, unavailable_count: 
         yield f"http://127.0.0.1:{port}/"
 
 
-@pytest.mark.parametrize("content_type", [None, "text/html; charset=utf-8"])
+@pytest.mark.parametrize(
+    "content_type", [None, "text/html; charset=utf-8", "TEXT/HTML; charset=utf-8", "Application/XHTML+XML"]
+)
 def test_fetch_url_html(content_type: str | None) -> None:
     html = "<html><head><title>T</title></head><body><header>H</header><p>本文</p></body></html>"
     with _serve(200, content_type, html) as url:
@@ -115,7 +117,17 @@ def test_fetch_url_html(content_type: str | None) -> None:
 
 @pytest.mark.parametrize(
     "content_type",
-    ["text/markdown", "text/plain; charset=utf-8", "text/xml", "application/xml", "application/json"],
+    [
+        "text/markdown",
+        "text/plain; charset=utf-8",
+        "text/xml",
+        "application/xml",
+        "application/json",
+        "TEXT/PLAIN; charset=utf-8",
+        "Application/JSON",
+        "application/problem+json",
+        "application/atom+xml; charset=utf-8",
+    ],
 )
 def test_fetch_url_passthrough(content_type: str) -> None:
     text = "<header>raw</header><p>body</p>"
@@ -427,10 +439,12 @@ def test_fetch_url_site_retry_post(router: _Router) -> None:
     assert [m for m, _, _ in router.requests] == ["POST", "POST"]
 
 
-def test_fetch_url_github_readme(router: _Router) -> None:
-    router.add(
-        "https://api.github.com/repos/o/r/readme", "# README\n", content_type="application/vnd.github.raw; charset=utf-8"
-    )
+@pytest.mark.parametrize(
+    "content_type",
+    ["application/vnd.github.raw; charset=utf-8", "Application/Vnd.GitHub.Raw", "TEXT/PLAIN", "application/ld+json"],
+)
+def test_fetch_url_github_readme(router: _Router, content_type: str) -> None:
+    router.add("https://api.github.com/repos/o/r/readme", "# README\n", content_type=content_type)
     assert pytilpack.htmlrag.fetch_url("https://github.com/o/r") == "# README\n"
     assert router.requests[0][2]["headers"]["Accept"] == "application/vnd.github.raw"
 
@@ -551,12 +565,17 @@ def test_fetch_url_npm_without_readme(router: _Router) -> None:
     assert router.urls() == ["https://registry.npmjs.org/pkg/latest", "https://cdn.jsdelivr.net/npm/pkg@1.2.3/README.md"]
 
 
-def test_fetch_url_crates_io(router: _Router) -> None:
+@pytest.mark.parametrize(
+    ("json_type", "html_type"),
+    [("application/json", "text/html"), ("Application/JSON; charset=utf-8", "TEXT/HTML; charset=utf-8")],
+)
+def test_fetch_url_crates_io(router: _Router, json_type: str, html_type: str) -> None:
     router.add(
         "https://crates.io/api/v1/crates/demo",
         {"crate": {"name": "demo", "description": "説明", "max_stable_version": "1.0.0", "max_version": "2.0.0-rc"}},
+        content_type=json_type,
     )
-    router.add("https://crates.io/api/v1/crates/demo/1.0.0/readme", "<p>README</p>", content_type="text/html")
+    router.add("https://crates.io/api/v1/crates/demo/1.0.0/readme", "<p>README</p>", content_type=html_type)
     assert pytilpack.htmlrag.fetch_url("https://crates.io/crates/demo") == "# demo 1.0.0\n\n説明\n\n<p>README</p>\n"
 
 

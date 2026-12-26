@@ -62,7 +62,7 @@ def _process_fetched_response(url: str, status_code: int, content_type: str | No
 
     if content_type is None:
         content_type = "text/html"
-    if "html" in content_type:
+    if _sites.is_html_content_type(content_type):
         return text if raw else _clean_fetched_html(text)
     if _sites.is_text_content_type(content_type):
         return text
