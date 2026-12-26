@@ -73,6 +73,7 @@ _INNER_IGNORED_HEADERS = frozenset(
 )
 _RESPONSE_HOP_HEADERS = frozenset({b"content-length", b"transfer-encoding", b"connection", b"keep-alive"})
 _HTTP_TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+_REQUEST_TARGET = re.compile(rb"/[!-~]*")
 _NAVIGATION_DESTINATIONS = frozenset({b"document", b"embed", b"frame", b"iframe", b"object"})
 
 
@@ -467,11 +468,11 @@ def _is_cross_site(scope: Scope) -> bool:
 
 
 def _inner_scope(scope: Scope, inner: bhttp.Request, root: str) -> Scope | None:
-    if not _HTTP_TOKEN.fullmatch(inner.method):
+    if not _HTTP_TOKEN.fullmatch(inner.method) or not _REQUEST_TARGET.fullmatch(inner.path):
         return None
-    target = inner.path.decode("latin-1")
-    if not target.startswith("/"):
+    if any(not _HTTP_TOKEN.fullmatch(name) or re.search(rb"[\0\r\n]", value) for name, value in inner.headers):
         return None
+    target = inner.path.decode("ascii")
     raw_path, _, query = target.partition("?")
     path = urllib.parse.unquote(raw_path)
     if root and not (path == root or path.startswith(root + "/")):
@@ -491,8 +492,8 @@ def _inner_scope(scope: Scope, inner: bhttp.Request, root: str) -> Scope | None:
         {
             "method": method,
             "path": path,
-            "raw_path": raw_path.encode("latin-1"),
-            "query_string": query.encode("latin-1"),
+            "raw_path": raw_path.encode("ascii"),
+            "query_string": query.encode("ascii"),
             "headers": headers,
         }
     )

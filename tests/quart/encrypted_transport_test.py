@@ -357,6 +357,13 @@ async def test_rejects_without_calling_app() -> None:
         pytest.param(_request(b"/echo", method=b""), id="method-empty"),
         pytest.param(_request(b"/echo", method=b"GET /x"), id="method-space"),
         pytest.param(_request(b"/echo", method=b"GET\n"), id="method-newline"),
+        pytest.param(_request(b"echo"), id="path-relative"),
+        pytest.param(_request(b"/echo\n"), id="path-newline"),
+        pytest.param(_request(b"/echo?q=\xff"), id="query-non-ascii"),
+        pytest.param(_request(b"/echo", headers=[(b"", b"a")]), id="header-name-empty"),
+        pytest.param(_request(b"/echo", headers=[(b"x-\xff", b"a")]), id="header-name-non-ascii"),
+        pytest.param(_request(b"/echo", headers=[(b"x-test", b"a\r\nb: c")]), id="header-value-newline"),
+        pytest.param(_request(b"/echo", headers=[(b"x-test", b"a\0")]), id="header-value-nul"),
     ],
 )
 async def test_invalid_inner_request_rejected(request_: bhttp.Request) -> None:
