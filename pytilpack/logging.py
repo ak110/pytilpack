@@ -10,6 +10,7 @@ __lazy_modules__ = [
     "pathlib",
     "pytilpack.python",
     "re",
+    "threading",
     "time",
     "typing",
     "uuid",
@@ -27,6 +28,7 @@ import logging
 import logging.handlers
 import pathlib
 import re
+import threading
 import time
 import typing
 import uuid
@@ -50,11 +52,13 @@ def _json_default(o: typing.Any) -> typing.Any:
     return str(o)
 
 
+_exception_history_lock = threading.Lock()
 _exception_history: dict[str, tuple[dt.datetime, int]] = {}
 
 
 def clear_exception_history() -> None:
-    _exception_history.clear()
+    with _exception_history_lock:
+        _exception_history.clear()
 
 
 _DEFAULT_FORMAT = "%(asctime)s [%(levelname)-5s] %(name)s: %(message)s"
@@ -210,24 +214,25 @@ def exception_with_dedup(
     raw = json.dumps([now.utcoffset() is None, *parts])
     fingerprint = hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
-    last = _exception_history.get(fingerprint)
-    if last is None:
-        should_warn = True
-    else:
-        last_seen, count = last
-        time_expired = dedup_window is not None and (now - last_seen) >= dedup_window
-        count_expired = dedup_count is not None and count + 1 >= dedup_count
-        should_warn = time_expired or count_expired
+    with _exception_history_lock:
+        last = _exception_history.get(fingerprint)
+        if last is None:
+            should_warn = True
+            count = 0
+        else:
+            last_seen, count = last
+            count += 1
+            time_expired = dedup_window is not None and (now - last_seen) >= dedup_window
+            count_expired = dedup_count is not None and count >= dedup_count
+            should_warn = time_expired or count_expired
+        _exception_history[fingerprint] = (now, 0 if should_warn else count)
 
     if is_exception:
         msg = f"{msg} ({type(exc).__name__})"
     if should_warn:
         logger.warning(msg)
-        _exception_history[fingerprint] = (now, 0)
     else:
         logger.info(msg)
-        assert last is not None
-        _exception_history[fingerprint] = (now, last[1] + 1)
 
 
 _current_context_id: contextvars.ContextVar[str] = contextvars.ContextVar("_current_context_id", default="")

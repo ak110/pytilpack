@@ -7,6 +7,7 @@ import logging
 import logging.handlers
 import multiprocessing
 import pathlib
+import threading
 import types
 import typing
 
@@ -778,3 +779,28 @@ def test_file_handler_invalid_options(tmp_path: pathlib.Path) -> None:
     with pytest.raises(ValueError, match="Invalid format"):
         pytilpack.logging.file_handler(path, format="invalid")
     path.unlink()
+
+
+def test_concurrent_exception_count(caplog: pytest.LogCaptureFixture) -> None:
+    logger = logging.getLogger(__name__)
+    barrier = threading.Barrier(2, timeout=5)
+
+    def rendezvous(_record: logging.LogRecord) -> bool:
+        barrier.wait()
+        return True
+
+    def report() -> None:
+        pytilpack.logging.exception_with_dedup(logger, "same", dedup_count=3)
+
+    caplog.set_level(logging.INFO, logger.name)
+    logger.addFilter(rendezvous)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            for _ in range(2):
+                futures = [pool.submit(report) for _ in range(2)]
+                for future in futures:
+                    future.result()
+    finally:
+        logger.removeFilter(rendezvous)
+    assert sorted(record.levelno for record in caplog.records[:2]) == [logging.INFO, logging.WARNING]
+    assert sorted(record.levelno for record in caplog.records[2:]) == [logging.INFO, logging.WARNING]
