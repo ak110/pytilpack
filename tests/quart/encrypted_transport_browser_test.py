@@ -746,13 +746,15 @@ async def test_excluded_favicon_reaches_app_while_bootstrap_shown() -> None:
         page = await context.new_page()
         await page.goto(site.base_url + "/")
         await _wait_bootstrap_message(page, _BOOTSTRAP_MESSAGES["en-US"]["sw"])
-        for _ in range(100):
-            if site.calls["favicon"] > 0:
-                break
-            await asyncio.sleep(0.1)
-        favicons = [e for e in site.recorder.exchanges if e.path == "/favicon.ico"]
-        assert favicons and all(e.status == 200 for e in favicons)
-        assert site.calls["favicon"] == len(favicons)
+        async with asyncio.timeout(10):
+            while True:
+                calls = site.calls["favicon"]
+                statuses = [e.status for e in site.recorder.exchanges if e.path == "/favicon.ico"]
+                if statuses and all(statuses) and calls == len(statuses):
+                    break
+                await asyncio.sleep(0.1)
+        assert all(status == 200 for status in statuses)
+        assert calls == len(statuses)
         assert site.calls["index"] == 0
 
 
