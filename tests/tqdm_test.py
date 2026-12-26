@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import sys
 
@@ -39,3 +40,29 @@ def test_capture(capsys, flags, during, after):
         print("stdout")
         assert capsys.readouterr() == during
     assert capsys.readouterr() == after
+
+
+@pytest.mark.asyncio
+async def test_capture_overlapping(capsys: pytest.CaptureFixture[str]) -> None:
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def second() -> None:
+        with pytilpack.tqdm.capture():
+            print("B")
+            print("err B", file=sys.stderr)
+            started.set()
+            await finish.wait()
+
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        with pytest.raises(RuntimeError, match="stop"), pytilpack.tqdm.capture():
+            print("A")
+            print("err A", file=sys.stderr)
+            group.create_task(second())
+            await started.wait()
+            raise RuntimeError("stop")
+        finish.set()
+
+    print("after")
+    print("err after", file=sys.stderr)
+    assert capsys.readouterr() == ("A\nB\nafter\n", "err A\nerr B\nerr after\n")
