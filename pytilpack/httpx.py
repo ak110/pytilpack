@@ -83,12 +83,15 @@ async def _request_with_retry(
     **kwargs,
 ) -> httpx.Response:
     backoff = _retry.Backoff(initial_delay, exponential_base, max_delay, max_jitter)
+    if kwargs.get("headers") is not None:
+        kwargs["headers"] = httpx.Headers(kwargs["headers"])
+    replayable_files = _replayable_files(kwargs)
     attempt = 1
     while True:
         resp = await request(method, url, **kwargs)
         if resp.status_code != 429 or attempt >= max_retries:
             return resp
-        if attempt == 1 and not _prepare_replay(resp, kwargs):
+        if attempt == 1 and not await _prepare_replay(resp, kwargs, replayable_files):
             return resp
         retry_after = pytilpack.http.get_retry_after(resp.headers.get("Retry-After"))
         wait = backoff.wait(retry_after)
@@ -103,18 +106,30 @@ async def _request_with_retry(
         attempt += 1
 
 
-def _prepare_replay(response: httpx.Response, kwargs: dict[str, typing.Any]) -> bool:
+def _replayable_files(kwargs: dict[str, typing.Any]) -> bool:
+    files = kwargs.get("files")
+    if not isinstance(files, (typing.Mapping, typing.Sequence)) or not files or kwargs.get("content") is not None:
+        return False
+    if kwargs.get("data") is not None and not isinstance(kwargs["data"], typing.Mapping):
+        return False
+    items = files.items() if isinstance(files, typing.Mapping) else files
+    return all(isinstance(value[1] if isinstance(value, tuple) else value, (bytes, str)) for _, value in items)
+
+
+async def _prepare_replay(response: httpx.Response, kwargs: dict[str, typing.Any], replayable_files: bool) -> bool:
     if isinstance(kwargs.get("content"), (bytes, str, type(None))) and all(
         kwargs.get(key) is None for key in ("data", "json", "files")
     ):
         return True
-    if response.history and not response.history[0].is_redirect:
-        return False
     request = response.history[0].request if response.history else response.request
+    if request is not response.request and not response.history[0].is_redirect:
+        return False
     try:
         kwargs["content"] = request.content
     except httpx.RequestNotRead:
-        return False
+        if not replayable_files:
+            return False
+        kwargs["content"] = await request.aread()
     for key in ("data", "json", "files"):
         kwargs.pop(key, None)
     if "Content-Type" in request.headers:

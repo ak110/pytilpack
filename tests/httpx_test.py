@@ -49,20 +49,56 @@ async def test_retry_body(direct: bool, body: str) -> None:
 @pytest.mark.asyncio
 async def test_retry_keeps_original_json() -> None:
     order = {"order": 42}
-    sent: list[tuple[bytes, str]] = []
+    headers = {"Idempotency-Key": "first"}
+    sent: list[tuple[bytes, str, str]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
-        sent.append((request.content, request.headers["Content-Type"]))
+        sent.append((request.content, request.headers["Content-Type"], request.headers["Idempotency-Key"]))
+        headers["Idempotency-Key"] = "next"
         order.clear()
         return httpx.Response(429 if len(sent) == 1 else 200, headers={"Retry-After": "0"})
 
     async with pytilpack.httpx.RetryAsyncClient(transport=httpx.MockTransport(respond)) as client:
-        response = await client.post("https://example.com/orders", json=order)
+        response = await client.post("https://example.com/orders", json=order, headers=headers)
     assert response.status_code == 200
     assert len(sent) == 2
     assert sent[0] == sent[1]
     assert json.loads(sent[0][0]) == {"order": 42}
     assert sent[0][1] == "application/json"
+    assert sent[0][2] == "first"
+
+
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("multipart", [False, True])
+@pytest.mark.asyncio
+async def test_retry_reproducible_body(direct: bool, multipart: bool) -> None:
+    sent: list[bytes] = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        @typing.override
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            assert isinstance(request.stream, httpx.AsyncByteStream)
+            sent.append(b"".join([chunk async for chunk in request.stream]))
+            if not multipart and len(sent) == 1:
+                challenge = 'Digest realm="test", nonce="example", qop="auth"'
+                return httpx.Response(401, headers={"WWW-Authenticate": challenge})
+            return httpx.Response(200 if len(sent) == (2 if multipart else 3) else 429, headers={"Retry-After": "0"})
+
+    url = "https://example.com/orders"
+    kwargs: dict[str, typing.Any]
+    if multipart:
+        kwargs = {"files": {"file": ("x.txt", b"order=42")}, "headers": {"Content-Type": "multipart/form-data; boundary=test"}}
+    else:
+        kwargs = {"json": {"order": 42}, "auth": httpx.DigestAuth("user", "test")}
+    if direct:
+        async with httpx.AsyncClient(transport=Transport()) as client:
+            response = await pytilpack.httpx.arequest_with_retry(client, "POST", url, max_retries=2, **kwargs)
+    else:
+        async with pytilpack.httpx.RetryAsyncClient(transport=Transport(), max_retries=2) as retry_client:
+            response = await retry_client.post(url, **kwargs)
+    assert response.status_code == 200
+    assert b"42" in sent[0]
+    assert sent == [sent[0]] * (2 if multipart else 3)
 
 
 @pytest.fixture(name="waits")
