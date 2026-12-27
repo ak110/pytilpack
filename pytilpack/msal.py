@@ -12,6 +12,7 @@ __lazy_modules__ = [
     "pathlib",
     "secrets",
     "stat",
+    "sys",
     "threading",
 ]
 
@@ -21,6 +22,7 @@ import os
 import pathlib
 import secrets
 import stat
+import sys
 import threading
 
 import azure.core
@@ -78,22 +80,28 @@ class FileTokenCache:
                 try:
                     data = self.cache.serialize().encode("utf-8", errors="replace")
                     target_path = self.cache_path.resolve()
-                    existing_mode: int | None = None
-                    if os.name != "nt":
+                    existing_stat: os.stat_result | None = None
+                    if sys.platform != "win32":
                         try:
                             st = target_path.stat()
                         except FileNotFoundError:
                             pass
                         else:
                             if stat.S_ISREG(st.st_mode):
-                                existing_mode = stat.S_IMODE(st.st_mode)
+                                existing_stat = st
                     temp_path = target_path.with_name(f".{target_path.name}.{secrets.token_hex(8)}.tmp")
                     fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
                     try:
                         with os.fdopen(fd, "wb") as file:
                             file.write(data)
-                        if existing_mode is not None:
-                            os.chmod(temp_path, existing_mode)
+                            if sys.platform != "win32" and existing_stat is not None:
+                                mode = stat.S_IMODE(existing_stat.st_mode)
+                                if existing_stat.st_gid != os.fstat(file.fileno()).st_gid:
+                                    try:
+                                        os.fchown(file.fileno(), -1, existing_stat.st_gid)
+                                    except PermissionError:
+                                        mode &= ~stat.S_IRWXG
+                                os.fchmod(file.fileno(), mode)
                         os.replace(temp_path, target_path)
                     except BaseException:
                         temp_path.unlink(missing_ok=True)

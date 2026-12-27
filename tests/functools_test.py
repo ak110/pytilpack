@@ -361,6 +361,35 @@ async def test_retry_passes_own_retry_argument() -> None:
     assert no_retry_arg(1, retry=None) == 1  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
     assert await no_retry_arg_async(2, retry=None) == 2  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
 
+    @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+    def kwargs_only(**kw: typing.Any) -> dict[str, typing.Any]:
+        return kw
+
+    @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+    async def kwargs_only_async(**kw: typing.Any) -> dict[str, typing.Any]:
+        return kw
+
+    assert kwargs_only(a=1, retry=None) == {"a": 1}
+    assert await kwargs_only_async(a=2, retry=None) == {"a": 2}
+
+
+@pytest.mark.asyncio
+async def test_retry_forward_ref_annotation() -> None:
+    @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+    def f(x: "_LaterType") -> "_LaterType":
+        return x
+
+    @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+    async def f_async(x: _LaterType) -> _LaterType:  # noqa: F821  # type: ignore[name-defined]  # ty: ignore[unresolved-reference]
+        return x
+
+    class _LaterType:
+        pass
+
+    obj = _LaterType()
+    assert f(obj, retry=None) is obj  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
+    assert await f_async(obj, retry=None) is obj  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
+
 
 @pytest.mark.parametrize("override", [False, True])
 def test_retry_accepts_one_shot_iterators(override: bool) -> None:

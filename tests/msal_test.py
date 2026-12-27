@@ -1,10 +1,12 @@
 import datetime as dt
 import hashlib
 import json
+import os
 import pathlib
 import stat
 import sys
 import types
+import typing
 
 import azure.core.credentials
 import cryptography
@@ -134,6 +136,53 @@ def test_file_token_cache_symlink(tmp_path: pathlib.Path) -> None:
     assert dangling_link.is_symlink()
     assert json.loads(dangling_target.read_text(encoding="utf-8")) == data
     assert stat.S_IMODE(dangling_target.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="WindowsはPOSIXグループ権限を持たない")
+def test_file_token_cache_preserves_gid_and_restricts_on_chown_error(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = {"AppMetadata": {"appmetadata--": {"client_id": None, "environment": None}}}
+    other_gids = [gid for gid in os.getgroups() if gid != os.getegid()]
+    if other_gids:
+        shared_gid = other_gids[0]
+        for via_link in (False, True):
+            target = tmp_path / f"shared_{via_link}.json"
+            target.write_text("{}", encoding="utf-8")
+            os.chown(target, -1, shared_gid)
+            target.chmod(0o660)
+            path = tmp_path / f"shared_link_{via_link}.json" if via_link else target
+            if via_link:
+                path.symlink_to(target)
+            cache = pytilpack.msal.FileTokenCache(path)
+            cache.get().add(data)
+            cache.save()
+            st = target.stat()
+            assert st.st_gid == shared_gid
+            assert stat.S_IMODE(st.st_mode) == 0o660
+
+    restricted = tmp_path / "restricted.json"
+    restricted.write_text("{}", encoding="utf-8")
+    restricted.chmod(0o660)
+    real_stat = pathlib.Path.stat
+
+    def fake_stat(self: pathlib.Path, *args: typing.Any, **kwargs: typing.Any) -> os.stat_result:
+        st = real_stat(self, *args, **kwargs)
+        if self == restricted.resolve():
+            values = list(st)
+            values[stat.ST_GID] = st.st_gid + 1
+            return os.stat_result(values)
+        return st
+
+    def deny_fchown(*_args: typing.Any, **_kwargs: typing.Any) -> None:
+        raise PermissionError("not permitted")
+
+    monkeypatch.setattr(pathlib.Path, "stat", fake_stat)
+    monkeypatch.setattr(os, "fchown", deny_fchown)
+    cache = pytilpack.msal.FileTokenCache(restricted)
+    cache.get().add(data)
+    cache.save()
+    assert stat.S_IMODE(real_stat(restricted).st_mode) == 0o600
 
 
 def test_retry_file_token_cache_save(tmp_path: pathlib.Path) -> None:

@@ -2,7 +2,10 @@ import asyncio
 import datetime as dt
 import logging
 import pathlib
+import signal
+import sys
 import threading
+import time
 import typing
 import unittest.mock
 
@@ -519,6 +522,135 @@ async def test_run_with_session_memory_db_in_running_loop(pool_connections: _Poo
         assert pool_connections.opened - pool_connections.closed == before + 1
     finally:
         await IsolatedBase.term()
+    assert pool_connections.opened - pool_connections.closed == before
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "sqlite+aiosqlite:///:memory:",
+        "sqlite+aiosqlite://",
+        "sqlite+aiosqlite:///file::memory:?cache=shared&uri=true",
+        "sqlite+aiosqlite:///file:pytilpack_mem_test?mode=memory&cache=shared&uri=true",
+    ],
+)
+def test_run_with_session_memory_url_variants(url: str, pool_connections: _PoolConnections) -> None:
+    IsolatedBase, Item = _make_isolated_base()
+    IsolatedBase.init(url)
+
+    async def create_table() -> None:
+        async with IsolatedBase.connect() as conn:
+            await conn.run_sync(IsolatedBase.metadata.create_all)
+
+    async def insert_item() -> None:
+        IsolatedBase.session().add(Item(name="v"))
+        await IsolatedBase.session().commit()
+
+    before = pool_connections.opened - pool_connections.closed
+    try:
+        IsolatedBase.run_with_session(create_table)
+        IsolatedBase.run_with_session(insert_item)
+        assert IsolatedBase.run_with_session(_count_items, Item) == 1
+    finally:
+        asyncio.run(IsolatedBase.term())
+    assert pool_connections.opened - pool_connections.closed == before
+
+
+def _setup_memory_db_with_fk_listener() -> tuple[typing.Any, typing.Callable[[], typing.Awaitable[int]]]:
+    IsolatedBase, _ = _make_isolated_base()
+    IsolatedBase.init("sqlite+aiosqlite:///:memory:")
+
+    def enable_fk(dbapi_conn: typing.Any, _conn_record: typing.Any) -> None:
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    sqlalchemy.event.listen(IsolatedBase.engine().sync_engine, "connect", enable_fk)
+
+    async def read_fk() -> int:
+        return int((await IsolatedBase.session().execute(sqlalchemy.text("PRAGMA foreign_keys"))).scalar_one())
+
+    return IsolatedBase, read_fk
+
+
+def test_run_with_session_memory_db_keeps_engine_connect_listener() -> None:
+    IsolatedBase, read_fk = _setup_memory_db_with_fk_listener()
+    try:
+        assert IsolatedBase.run_with_session(read_fk) == 1
+        assert IsolatedBase.run_with_session(read_fk) == 1
+    finally:
+        asyncio.run(IsolatedBase.term())
+
+
+@pytest.mark.asyncio
+async def test_run_with_session_memory_db_keeps_connect_listener_in_running_loop() -> None:
+    IsolatedBase, read_fk = _setup_memory_db_with_fk_listener()
+    try:
+        assert IsolatedBase.run_with_session(read_fk) == 1
+        assert IsolatedBase.run_with_session(read_fk) == 1
+    finally:
+        await IsolatedBase.term()
+
+
+@pytest.mark.asyncio
+async def test_term_closes_memory_runners_from_other_threads(pool_connections: _PoolConnections) -> None:
+    IsolatedBase, _ = _make_isolated_base()
+    IsolatedBase.init("sqlite+aiosqlite:///:memory:")
+
+    async def ping() -> int:
+        return int((await IsolatedBase.session().execute(sqlalchemy.text("SELECT 1"))).scalar_one())
+
+    await asyncio.to_thread(lambda: None)
+    before_conns = pool_connections.opened - pool_connections.closed
+    threads_before = threading.active_count()
+
+    def worker() -> None:
+        assert IsolatedBase.run_with_session(ping) == 1
+
+    workers = [threading.Thread(target=worker) for _ in range(3)]
+    for t in workers:
+        t.start()
+    for t in workers:
+        t.join(timeout=10)
+        assert not t.is_alive()
+
+    await IsolatedBase.term()
+    assert pool_connections.opened - pool_connections.closed == before_conns
+    assert threading.active_count() <= threads_before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGINTによるKeyboardInterrupt送出はPOSIXで確認する")
+def test_run_with_session_memory_db_cancels_on_sigint(pool_connections: _PoolConnections) -> None:
+    IsolatedBase, _ = _make_isolated_base()
+    IsolatedBase.init("sqlite+aiosqlite:///:memory:")
+    started = threading.Event()
+    cancelled = threading.Event()
+
+    async def slow() -> None:
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    def send_sigint() -> None:
+        assert started.wait(timeout=5)
+        signal.raise_signal(signal.SIGINT)
+
+    before = pool_connections.opened - pool_connections.closed
+    trigger = threading.Thread(target=send_sigint)
+    trigger.start()
+    start_time = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            IsolatedBase.run_with_session(slow)
+    finally:
+        trigger.join(timeout=5)
+        asyncio.run(IsolatedBase.term())
+    elapsed = time.monotonic() - start_time
+    assert cancelled.is_set()
+    assert elapsed < 3.0
     assert pool_connections.opened - pool_connections.closed == before
 
 

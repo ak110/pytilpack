@@ -9,6 +9,7 @@ __lazy_modules__ = [
     "pytilpack.paginator",
     "pytilpack.sqlalchemy._base",
     "sqlalchemy",
+    "sqlalchemy.event",
     "sqlalchemy.ext.asyncio",
     "sqlalchemy.sql.base",
     "threading",
@@ -27,6 +28,7 @@ import typing
 import weakref
 
 import sqlalchemy
+import sqlalchemy.event
 import sqlalchemy.ext.asyncio
 import sqlalchemy.sql.base
 
@@ -93,6 +95,28 @@ class _LoopEngines:
                 self._by_loop[loop] = pair
             return pair
 
+    def take_unbound(self) -> _EngineAndSessionmaker | None:
+        pair: _EngineAndSessionmaker | None = getattr(self._unbound, "pair", None)
+        if pair is not None:
+            self._unbound.pair = None
+        return pair
+
+    def current_engine(self) -> sqlalchemy.ext.asyncio.AsyncEngine | None:
+        loop = _running_loop()
+        if loop is not None:
+            with self._lock:
+                pair = self._by_loop.get(loop)
+            if pair is not None:
+                return pair[0]
+        unbound: _EngineAndSessionmaker | None = getattr(self._unbound, "pair", None)
+        return unbound[0] if unbound is not None else None
+
+    def bind_to_running_loop(self, pair: _EngineAndSessionmaker) -> None:
+        loop = _running_loop()
+        assert loop is not None
+        with self._lock:
+            self._by_loop[loop] = pair
+
     def pop(self) -> list[sqlalchemy.ext.asyncio.AsyncEngine]:
         engines: list[sqlalchemy.ext.asyncio.AsyncEngine] = []
         loop = _running_loop()
@@ -119,30 +143,94 @@ def _is_sqlite_memory_url(url: str | sqlalchemy.engine.URL) -> bool:
     parsed = sqlalchemy.make_url(url)
     if parsed.get_backend_name() != "sqlite":
         return False
-    return parsed.database in (None, "", ":memory:") or parsed.query.get("mode") == "memory"
+    db = parsed.database
+    if db in (None, "", ":memory:"):
+        return True
+    if parsed.query.get("mode") == "memory":
+        return True
+    return db.startswith("file::memory:")
+
+
+def _copy_connect_listeners(
+    source: sqlalchemy.ext.asyncio.AsyncEngine,
+    target: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    target_dispatch: typing.Any = target.sync_engine.pool.dispatch
+    source_dispatch: typing.Any = source.sync_engine.pool.dispatch
+    default_listeners = set(target_dispatch.connect.listeners)
+    for listener in source_dispatch.connect.listeners:
+        if listener not in default_listeners and not getattr(listener, "__module__", "").startswith("sqlalchemy."):
+            sqlalchemy.event.listen(target.sync_engine, "connect", listener)
 
 
 class _MemoryRunner:
     # pyfltr: allow-comment メモリーDBの内容を同じスレッドの連続するrun_with_sessionで保つため、専用スレッドとループを保持する。
     def __init__(self) -> None:
-        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        self._runner = self._pool.submit(asyncio.Runner).result()
+        self._loop = asyncio.new_event_loop()
+        self._ready = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+        self._ready.wait()
+
+    def _serve(self) -> None:
+        asyncio.set_event_loop(self._loop)
+        self._loop.call_soon(self._ready.set)
+        try:
+            self._loop.run_forever()
+        finally:
+            self._loop.close()
 
     def run[T](self, coro: typing.Coroutine[typing.Any, typing.Any, T]) -> T:
         ctx = contextvars.copy_context()
-        return self._pool.submit(self._runner.run, coro, context=ctx).result()
+        future: concurrent.futures.Future[T] = concurrent.futures.Future()
+        done_event = threading.Event()
+        task_holder: list[asyncio.Task[T]] = []
+
+        def _start() -> None:
+            task = self._loop.create_task(coro, context=ctx)
+            task_holder.append(task)
+
+            def _on_done(done_task: asyncio.Task[T]) -> None:
+                try:
+                    if future.done():
+                        return
+                    if done_task.cancelled():
+                        future.cancel()
+                    elif (exc := done_task.exception()) is not None:
+                        future.set_exception(exc)
+                    else:
+                        future.set_result(done_task.result())
+                finally:
+                    done_event.set()
+
+            task.add_done_callback(_on_done)
+
+        def _cancel() -> None:
+            if task_holder and not task_holder[0].done():
+                task_holder[0].cancel()
+
+        self._loop.call_soon_threadsafe(_start)
+        try:
+            while True:
+                try:
+                    return future.result(timeout=0.1)
+                except concurrent.futures.TimeoutError:
+                    pass
+        except KeyboardInterrupt:
+            self._loop.call_soon_threadsafe(_cancel)
+            done_event.wait(timeout=5.0)
+            raise
+
+    def is_current_thread(self) -> bool:
+        return self._thread is threading.current_thread()
 
     def close(self, cleanup: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, None]]) -> None:
-        def _close() -> None:
+        if not self._loop.is_closed() and not self.is_current_thread():
             try:
-                self._runner.run(cleanup())
+                asyncio.run_coroutine_threadsafe(cleanup(), self._loop).result()
             finally:
-                self._runner.close()
-
-        try:
-            self._pool.submit(_close).result()
-        finally:
-            self._pool.shutdown(wait=True)
+                self._loop.call_soon_threadsafe(self._loop.stop)
+                self._thread.join()
 
 
 class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _ToDictMixin):
@@ -150,7 +238,8 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
 
     _engines: _LoopEngines | None = None
 
-    _memory_runners: threading.local | None = None
+    _memory_runners_lock: threading.Lock | None = None
+    _memory_runners: dict[int, _MemoryRunner] | None = None
 
     session_var: contextvars.ContextVar[sqlalchemy.ext.asyncio.AsyncSession] = contextvars.ContextVar("session_var")
 
@@ -185,7 +274,12 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
             engine_kwargs=engine_kwargs,
         )
         cls._engines = _LoopEngines(cls._create_engine_and_sessionmaker)
-        cls._memory_runners = threading.local() if _is_sqlite_memory_url(url) else None
+        if _is_sqlite_memory_url(url):
+            cls._memory_runners_lock = threading.Lock()
+            cls._memory_runners = {}
+        else:
+            cls._memory_runners_lock = None
+            cls._memory_runners = None
 
         if eagerly_init:
             cls._get_engine_and_sessionmaker()
@@ -195,10 +289,11 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
         if cls._init_args is None:
             logger.warning(f"未初期化時のterm()呼び出し。{cls.__qualname__}.init()前のため何もせずに戻った（対応不要）")
             return
-        if cls._memory_runners is not None:
-            runner: _MemoryRunner | None = getattr(cls._memory_runners, "runner", None)
-            if runner is not None:
-                cls._memory_runners.runner = None
+        if cls._memory_runners is not None and cls._memory_runners_lock is not None:
+            with cls._memory_runners_lock:
+                runners = list(cls._memory_runners.values())
+                cls._memory_runners.clear()
+            for runner in runners:
                 await asyncio.to_thread(runner.close, cls._dispose_current_loop_engines)
         await cls._dispose_current_loop_engines()
 
@@ -361,13 +456,24 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
 
     @classmethod
     def run_with_session[**P, R](cls, func: typing.Callable[P, typing.Awaitable[R]], *args: P.args, **kwargs: P.kwargs) -> R:
-        if cls._memory_runners is not None:
-            runner: _MemoryRunner | None = getattr(cls._memory_runners, "runner", None)
-            if runner is None:
-                runner = _MemoryRunner()
-                cls._memory_runners.runner = runner
+        if cls._memory_runners is not None and cls._memory_runners_lock is not None and cls._engines is not None:
+            tid = threading.get_ident()
+            created = False
+            with cls._memory_runners_lock:
+                runner = cls._memory_runners.get(tid)
+                if runner is None:
+                    runner = _MemoryRunner()
+                    cls._memory_runners[tid] = runner
+                    created = True
+            unbound_pair = cls._engines.take_unbound() if created else None
+            caller_engine = cls._engines.current_engine() if created and unbound_pair is None else None
 
             async def memory_wrapper() -> R:
+                assert cls._engines is not None
+                if unbound_pair is not None:
+                    cls._engines.bind_to_running_loop(unbound_pair)
+                elif caller_engine is not None:
+                    _copy_connect_listeners(caller_engine, cls.engine())
                 async with cls.session_scope():
                     return await func(*args, **kwargs)
 
