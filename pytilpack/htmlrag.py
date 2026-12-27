@@ -143,7 +143,7 @@ def _simplify_html(soup: bs4.BeautifulSoup, aggressive: bool, keep_title: bool, 
         return text
 
     for tag in soup.find_all():
-        if isinstance(tag, bs4.Tag):
+        if isinstance(tag, bs4.Tag) and not tag.attrs:
             children = [child for child in tag.contents if not isinstance(child, str)]
             if len(children) == 1:
                 tag_text = tag.get_text()

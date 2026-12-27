@@ -31,6 +31,7 @@ def test_htmlrag_clean():
 </div>
 </div>
 <p class="class1"></p>
+<a href="/docs"><span>資料</span></a>
 <!-- Some comment -->
 <script type="text/javascript">
 document.write("Hello World!");
@@ -48,6 +49,7 @@ document.write("Hello World!");
 <p>Some other text</p>
 <p>Some other text</p>
 </div>
+<span>資料</span>
 </html>"""
     )
 
@@ -65,6 +67,7 @@ def test_htmlrag_clean_aggressive():
 <div>
 <p>Some other text</p>
 <p><a href="./a.txt">link to a.txt</a></p>
+<p><a href="/docs" class="link"><span>資料</span></a></p>
 <aside>関連記事！</aside>
 </div>
 </div>
@@ -76,7 +79,8 @@ def test_htmlrag_clean_aggressive():
         simplified_html
         == """<h1>見出し</h1>
 <p>Some other text</p>
-<a href="./a.txt">link to a.txt</a>"""
+<a href="./a.txt">link to a.txt</a>
+<a href="/docs">資料</a>"""
     )
 
 
@@ -110,9 +114,12 @@ def _serve(status: int, content_type: str | None, text: str, unavailable_count: 
     "content_type", [None, "text/html; charset=utf-8", "TEXT/HTML; charset=utf-8", "Application/XHTML+XML"]
 )
 def test_fetch_url_html(content_type: str | None) -> None:
-    html = "<html><head><title>T</title></head><body><header>H</header><p>本文</p></body></html>"
+    html = (
+        "<html><head><title>T</title></head><body><header>H</header><p>本文</p>"
+        '<a href="/a">A</a><a href="/b"><span>B</span></a></body></html>'
+    )
     with _serve(200, content_type, html) as url:
-        assert pytilpack.htmlrag.fetch_url(url) == "<title>T</title><p>本文</p>"
+        assert pytilpack.htmlrag.fetch_url(url) == '<title>T</title><p>本文</p><a href="/a">A</a><a href="/b">B</a>'
 
 
 @pytest.mark.parametrize(
