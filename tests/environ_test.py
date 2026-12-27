@@ -42,12 +42,17 @@ def test_get_bool() -> None:
         pytilpack.environ.get_bool("K", environ={"K": "invalid"})
 
 
-def test_get_decimal() -> None:
-    env = {"TEST_DECIMAL": "3.14159"}
-    assert pytilpack.environ.get_decimal("TEST_DECIMAL", environ=env) == decimal.Decimal("3.14159")
-    assert pytilpack.environ.get_decimal("TEST_DECIMAL", decimal.Decimal("0"), environ={}) == decimal.Decimal("0")
-    with pytest.raises(ValueError):
-        pytilpack.environ.get_decimal("TEST_DECIMAL", environ={"TEST_DECIMAL": "not-a-number"})
+@pytest.mark.parametrize("trap", [True, False])
+def test_get_decimal(trap: bool) -> None:
+    default = decimal.Decimal("0")
+    with decimal.localcontext() as context:
+        context.traps[decimal.InvalidOperation] = trap
+        assert pytilpack.environ.get_decimal("RATE", default, environ={}) == default
+        assert pytilpack.environ.get_decimal("RATE", environ={"RATE": "3.14"}) == decimal.Decimal("3.14")
+        assert pytilpack.environ.get_decimal("RATE", environ={"RATE": "NaN"}).is_qnan()
+        with pytest.raises(ValueError, match="RATE"):
+            pytilpack.environ.get_decimal("RATE", default, environ={"RATE": "not-a-number"})
+        assert decimal.getcontext().traps[decimal.InvalidOperation] is trap
 
 
 def test_get_path() -> None:

@@ -38,7 +38,7 @@ def _get_typed[T](
 
 def _to_decimal(value: str, key: str) -> decimal.Decimal:
     try:
-        return decimal.Decimal(value)
+        return decimal.Decimal(value, context=decimal.Context(traps=[decimal.InvalidOperation]))
     except decimal.InvalidOperation as e:
         raise ValueError(f"環境変数 {key} の値 '{value}' をDecimalに変換できません") from e
 
