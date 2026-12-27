@@ -3,11 +3,13 @@ import datetime as dt
 import logging
 import pathlib
 import signal
+import subprocess
 import sys
 import threading
 import time
 import typing
 import unittest.mock
+import warnings
 
 import pytest
 import pytest_asyncio
@@ -594,64 +596,161 @@ async def test_run_with_session_memory_db_keeps_connect_listener_in_running_loop
 
 @pytest.mark.asyncio
 async def test_term_closes_memory_runners_from_other_threads(pool_connections: _PoolConnections) -> None:
-    IsolatedBase, _ = _make_isolated_base()
+    IsolatedBase, Item = _make_isolated_base()
     IsolatedBase.init("sqlite+aiosqlite:///:memory:")
 
-    async def ping() -> int:
-        return int((await IsolatedBase.session().execute(sqlalchemy.text("SELECT 1"))).scalar_one())
+    async def create_and_insert() -> int:
+        async with IsolatedBase.connect() as conn:
+            await conn.run_sync(IsolatedBase.metadata.create_all)
+        IsolatedBase.session().add(Item(name="v"))
+        await IsolatedBase.session().commit()
+        return await _count_items(Item)
 
-    await asyncio.to_thread(lambda: None)
     before_conns = pool_connections.opened - pool_connections.closed
-    threads_before = threading.active_count()
+    counts: list[int] = []
 
     def worker() -> None:
-        assert IsolatedBase.run_with_session(ping) == 1
+        counts.append(IsolatedBase.run_with_session(create_and_insert))
 
-    workers = [threading.Thread(target=worker) for _ in range(3)]
-    for t in workers:
+    for _ in range(3):
+        t = threading.Thread(target=worker)
         t.start()
-    for t in workers:
         t.join(timeout=10)
         assert not t.is_alive()
 
+    assert counts == [1, 1, 1]
     await IsolatedBase.term()
     assert pool_connections.opened - pool_connections.closed == before_conns
-    assert threading.active_count() <= threads_before
+    assert not [t for t in threading.enumerate() if t.name == "pytilpack-memory-runner"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGINTによるKeyboardInterrupt送出はPOSIXで確認する")
-def test_run_with_session_memory_db_cancels_on_sigint(pool_connections: _PoolConnections) -> None:
+def test_run_with_session_memory_db_cancels_on_sigint() -> None:
+    script = """
+import asyncio, sqlalchemy, sqlalchemy.orm, pytilpack.sqlalchemy
+class B(sqlalchemy.orm.DeclarativeBase, pytilpack.sqlalchemy.AsyncMixin):
+    pass
+B.init("sqlite+aiosqlite:///:memory:")
+async def slow():
+    print("READY", flush=True)
+    try:
+        await asyncio.sleep(10)
+    except asyncio.CancelledError:
+        print("CANCELLED", flush=True)
+        raise
+try:
+    B.run_with_session(slow)
+except KeyboardInterrupt:
+    print("INTERRUPTED", flush=True)
+finally:
+    asyncio.run(B.term())
+    print("CLOSED", flush=True)
+"""
+    start_time = time.monotonic()
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        assert proc.stdout is not None
+        ready = proc.stdout.readline().strip()
+        assert ready == "READY"
+        proc.send_signal(signal.SIGINT)
+        out, err = proc.communicate(timeout=10)
+        assert proc.returncode == 0, err
+    elapsed = time.monotonic() - start_time
+    lines = out.splitlines()
+    assert "CANCELLED" in lines
+    assert "INTERRUPTED" in lines
+    assert "CLOSED" in lines
+    assert elapsed < 5.0
+
+
+def test_run_with_session_memory_db_propagates_timeout_cancel_and_system_exit(pool_connections: _PoolConnections) -> None:
     IsolatedBase, _ = _make_isolated_base()
     IsolatedBase.init("sqlite+aiosqlite:///:memory:")
-    started = threading.Event()
-    cancelled = threading.Event()
 
-    async def slow() -> None:
-        started.set()
-        try:
-            await asyncio.sleep(10)
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
+    async def raise_timeout() -> None:
+        raise TimeoutError("direct")
 
-    def send_sigint() -> None:
-        assert started.wait(timeout=5)
-        signal.raise_signal(signal.SIGINT)
+    async def async_timeout() -> None:
+        async with asyncio.timeout(0.01):
+            await asyncio.sleep(1)
+
+    async def raise_cancelled() -> None:
+        raise asyncio.CancelledError
+
+    async def call_sys_exit() -> None:
+        sys.exit(3)
 
     before = pool_connections.opened - pool_connections.closed
-    trigger = threading.Thread(target=send_sigint)
-    trigger.start()
-    start_time = time.monotonic()
     try:
-        with pytest.raises(KeyboardInterrupt):
-            IsolatedBase.run_with_session(slow)
+        with pytest.raises(TimeoutError, match="direct"):
+            IsolatedBase.run_with_session(raise_timeout)
+        with pytest.raises(TimeoutError):
+            IsolatedBase.run_with_session(async_timeout)
+        with pytest.raises(asyncio.CancelledError):
+            IsolatedBase.run_with_session(raise_cancelled)
+        with pytest.raises(SystemExit) as exc_info:
+            IsolatedBase.run_with_session(call_sys_exit)
+        assert exc_info.value.code == 3
     finally:
-        trigger.join(timeout=5)
         asyncio.run(IsolatedBase.term())
-    elapsed = time.monotonic() - start_time
-    assert cancelled.is_set()
-    assert elapsed < 3.0
     assert pool_connections.opened - pool_connections.closed == before
+    assert not [t for t in threading.enumerate() if t.name == "pytilpack-memory-runner"]
+
+
+@pytest.mark.asyncio
+async def test_run_with_session_memory_db_term_during_execution_and_pending_tasks(
+    pool_connections: _PoolConnections,
+) -> None:
+    IsolatedBase, _ = _make_isolated_base()
+    IsolatedBase.init("sqlite+aiosqlite:///:memory:")
+    before = pool_connections.opened - pool_connections.closed
+
+    async def call_term_inside() -> str:
+        await IsolatedBase.term()
+        return "ok"
+
+    assert IsolatedBase.run_with_session(call_term_inside) == "ok"
+    assert pool_connections.opened - pool_connections.closed == before
+    assert not [t for t in threading.enumerate() if t.name == "pytilpack-memory-runner"]
+
+    started = threading.Event()
+    release = threading.Event()
+    bg_cleaned = threading.Event()
+    bg_tasks: list[asyncio.Task[None]] = []
+
+    async def run_and_spawn() -> str:
+        async def bg() -> None:
+            try:
+                await asyncio.sleep(10)
+            finally:
+                await asyncio.sleep(0)
+                bg_cleaned.set()
+
+        bg_tasks.append(asyncio.create_task(bg()))
+        started.set()
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        return "done"
+
+    results: list[str] = []
+    worker = threading.Thread(target=lambda: results.append(IsolatedBase.run_with_session(run_and_spawn)))
+    worker.start()
+    assert started.wait(timeout=5)
+    term_task = asyncio.create_task(IsolatedBase.term())
+    release.set()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        await asyncio.wait_for(term_task, timeout=10)
+    worker.join(timeout=10)
+    assert results == ["done"]
+    assert bg_cleaned.is_set()
+    assert not [w for w in caught if "Task was destroyed" in str(w.message)]
+    assert pool_connections.opened - pool_connections.closed == before
+    assert not [t for t in threading.enumerate() if t.name == "pytilpack-memory-runner"]
 
 
 def test_engine_is_not_shared_between_asyncio_runs(tmp_path, pool_connections: _PoolConnections) -> None:

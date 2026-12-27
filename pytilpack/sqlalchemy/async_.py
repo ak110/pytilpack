@@ -1,6 +1,5 @@
 __lazy_modules__ = [
     "asyncio",
-    "concurrent.futures",
     "contextlib",
     "contextvars",
     "dataclasses",
@@ -8,6 +7,7 @@ __lazy_modules__ = [
     "pytilpack.asyncio",
     "pytilpack.paginator",
     "pytilpack.sqlalchemy._base",
+    "queue",
     "sqlalchemy",
     "sqlalchemy.event",
     "sqlalchemy.ext.asyncio",
@@ -18,11 +18,11 @@ __lazy_modules__ = [
 ]
 
 import asyncio
-import concurrent.futures
 import contextlib
 import contextvars
 import dataclasses
 import logging
+import queue
 import threading
 import typing
 import weakref
@@ -164,73 +164,117 @@ def _copy_connect_listeners(
 
 
 class _MemoryRunner:
-    # pyfltr: allow-comment メモリーDBの内容を同じスレッドの連続するrun_with_sessionで保つため、専用スレッドとループを保持する。
+    # pyfltr: allow-comment メモリーDBの内容を同じスレッドの連続するrun_with_sessionで保つため、専用スレッドとRunnerを保持する。
     def __init__(self) -> None:
-        self._loop = asyncio.new_event_loop()
+        self._queue: queue.SimpleQueue[typing.Callable[[], None] | None] = queue.SimpleQueue()
+        self._lock = threading.Lock()
         self._ready = threading.Event()
-        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._runner: asyncio.Runner | None = None
+        self._closed = False
+        self._close_after_run = False
+        self._thread = threading.Thread(target=self._serve, name="pytilpack-memory-runner", daemon=True)
         self._thread.start()
         self._ready.wait()
 
     def _serve(self) -> None:
-        asyncio.set_event_loop(self._loop)
-        self._loop.call_soon(self._ready.set)
-        try:
-            self._loop.run_forever()
-        finally:
-            self._loop.close()
-
-    def run[T](self, coro: typing.Coroutine[typing.Any, typing.Any, T]) -> T:
-        ctx = contextvars.copy_context()
-        future: concurrent.futures.Future[T] = concurrent.futures.Future()
-        done_event = threading.Event()
-        task_holder: list[asyncio.Task[T]] = []
-
-        def _start() -> None:
-            task = self._loop.create_task(coro, context=ctx)
-            task_holder.append(task)
-
-            def _on_done(done_task: asyncio.Task[T]) -> None:
-                try:
-                    if future.done():
-                        return
-                    if done_task.cancelled():
-                        future.cancel()
-                    elif (exc := done_task.exception()) is not None:
-                        future.set_exception(exc)
-                    else:
-                        future.set_result(done_task.result())
-                finally:
-                    done_event.set()
-
-            task.add_done_callback(_on_done)
-
-        def _cancel() -> None:
-            if task_holder and not task_holder[0].done():
-                task_holder[0].cancel()
-
-        self._loop.call_soon_threadsafe(_start)
-        try:
+        with asyncio.Runner() as runner:
+            self._runner = runner
+            self._ready.set()
             while True:
-                try:
-                    return future.result(timeout=0.1)
-                except concurrent.futures.TimeoutError:
-                    pass
-        except KeyboardInterrupt:
-            self._loop.call_soon_threadsafe(_cancel)
-            done_event.wait(timeout=5.0)
-            raise
+                job = self._queue.get()
+                if job is None:
+                    break
+                job()
+                with self._lock:
+                    if self._close_after_run:
+                        self._closed = True
+                        break
+        with self._lock:
+            self._closed = True
 
     def is_current_thread(self) -> bool:
         return self._thread is threading.current_thread()
 
-    def close(self, cleanup: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, None]]) -> None:
-        if not self._loop.is_closed() and not self.is_current_thread():
+    def is_closed(self) -> bool:
+        with self._lock:
+            return self._closed or self._close_after_run
+
+    def schedule_close_after_run(self) -> None:
+        with self._lock:
+            self._close_after_run = True
+
+    def run[T](self, coro: typing.Coroutine[typing.Any, typing.Any, T]) -> T:
+        ctx = contextvars.copy_context()
+        done = threading.Event()
+        result_box: list[tuple[bool, typing.Any]] = []
+        task_lock = threading.Lock()
+        task_holder: list[asyncio.Task[T]] = []
+        cancel_requested = False
+
+        async def _capture() -> T:
+            task = asyncio.current_task()
+            assert task is not None
+            with task_lock:
+                task_holder.append(task)
+                should_cancel = cancel_requested
+            if should_cancel:
+                task.cancel()
+            return await coro
+
+        def _job() -> None:
+            assert self._runner is not None
             try:
-                asyncio.run_coroutine_threadsafe(cleanup(), self._loop).result()
+                value = self._runner.run(_capture(), context=ctx)
+            except BaseException as exc:  # pylint: disable=broad-exception-caught
+                result_box.append((False, exc))
+            else:
+                result_box.append((True, value))
             finally:
-                self._loop.call_soon_threadsafe(self._loop.stop)
-                self._thread.join()
+                done.set()
+
+        def _request_cancel() -> None:
+            nonlocal cancel_requested
+            with task_lock:
+                cancel_requested = True
+                task = task_holder[0] if task_holder else None
+            if task is not None and not task.done():
+                assert self._runner is not None
+                with contextlib.suppress(RuntimeError):
+                    self._runner.get_loop().call_soon_threadsafe(task.cancel)
+
+        self._queue.put(_job)
+        try:
+            while not done.wait(timeout=0.1):
+                pass
+        except KeyboardInterrupt:
+            _request_cancel()
+            done.wait(timeout=5.0)
+            raise
+        if self.is_closed():
+            self._thread.join()
+        ok, payload = result_box[0]
+        if ok:
+            return typing.cast(T, payload)
+        raise payload
+
+    def close(self, cleanup: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, None]]) -> None:
+        if self.is_current_thread():
+            self.schedule_close_after_run()
+            return
+        with self._lock:
+            already_closed = self._closed or self._close_after_run
+            self._close_after_run = True
+        if already_closed:
+            self._thread.join()
+            return
+
+        def _cleanup_job() -> None:
+            assert self._runner is not None
+            self._runner.run(cleanup())
+
+        self._queue.put(_cleanup_job)
+        self._queue.put(None)
+        self._thread.join()
 
 
 class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _ToDictMixin):
@@ -238,8 +282,9 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
 
     _engines: _LoopEngines | None = None
 
+    _memory_runner_local: threading.local | None = None
     _memory_runners_lock: threading.Lock | None = None
-    _memory_runners: dict[int, _MemoryRunner] | None = None
+    _memory_runners: list[_MemoryRunner] | None = None
 
     session_var: contextvars.ContextVar[sqlalchemy.ext.asyncio.AsyncSession] = contextvars.ContextVar("session_var")
 
@@ -275,9 +320,11 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
         )
         cls._engines = _LoopEngines(cls._create_engine_and_sessionmaker)
         if _is_sqlite_memory_url(url):
+            cls._memory_runner_local = threading.local()
             cls._memory_runners_lock = threading.Lock()
-            cls._memory_runners = {}
+            cls._memory_runners = []
         else:
+            cls._memory_runner_local = None
             cls._memory_runners_lock = None
             cls._memory_runners = None
 
@@ -291,10 +338,13 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
             return
         if cls._memory_runners is not None and cls._memory_runners_lock is not None:
             with cls._memory_runners_lock:
-                runners = list(cls._memory_runners.values())
+                runners = list(cls._memory_runners)
                 cls._memory_runners.clear()
             for runner in runners:
-                await asyncio.to_thread(runner.close, cls._dispose_current_loop_engines)
+                if runner.is_current_thread():
+                    runner.schedule_close_after_run()
+                else:
+                    await asyncio.to_thread(runner.close, cls._dispose_current_loop_engines)
         await cls._dispose_current_loop_engines()
 
     @classmethod
@@ -456,15 +506,20 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
 
     @classmethod
     def run_with_session[**P, R](cls, func: typing.Callable[P, typing.Awaitable[R]], *args: P.args, **kwargs: P.kwargs) -> R:
-        if cls._memory_runners is not None and cls._memory_runners_lock is not None and cls._engines is not None:
-            tid = threading.get_ident()
-            created = False
-            with cls._memory_runners_lock:
-                runner = cls._memory_runners.get(tid)
-                if runner is None:
-                    runner = _MemoryRunner()
-                    cls._memory_runners[tid] = runner
-                    created = True
+        if (
+            cls._memory_runner_local is not None
+            and cls._memory_runners is not None
+            and cls._memory_runners_lock is not None
+            and cls._engines is not None
+        ):
+            runner: _MemoryRunner | None = getattr(cls._memory_runner_local, "runner", None)
+            created = runner is None or runner.is_closed()
+            if created:
+                runner = _MemoryRunner()
+                cls._memory_runner_local.runner = runner
+                with cls._memory_runners_lock:
+                    cls._memory_runners.append(runner)
+            assert runner is not None
             unbound_pair = cls._engines.take_unbound() if created else None
             caller_engine = cls._engines.current_engine() if created and unbound_pair is None else None
 

@@ -147,11 +147,12 @@ async def _retry_loop(
         if retry_after is None:
             backoff.advance()
         logger.info("arequest_with_retry: HTTP 429 (retry %d/%d)", attempt, settings.max_retries)
-        update_cookies = any(r.cookies for r in (*resp.history, resp))
+        set_cookie_headers = [value for r in (*resp.history, resp) for value in r.headers.get_list("set-cookie")]
+        updated_cookie_names = {header.partition("=")[0].strip() for header in set_cookie_headers if "=" in header}
         await resp.aclose()
         await asyncio.sleep(wait)
-        replay = _copy_request(snapshot, body, cookies, update_cookies)
-        if update_cookies:
+        replay = _copy_request(snapshot, body, cookies, bool(set_cookie_headers), updated_cookie_names)
+        if set_cookie_headers:
             snapshot = _RequestSnapshot(snapshot.method, snapshot.url, httpx.Headers(replay.headers), snapshot.extensions)
         resp = await send_replay(replay)
         attempt += 1
@@ -197,20 +198,21 @@ async def _read_replay_body(request: httpx.Request) -> bytes | None:
     return None
 
 
-def _merge_cookie_header(existing_cookie: str | None, client_cookie: str | None) -> str | None:
+def _merge_cookie_header(
+    existing_cookie: str | None,
+    client_cookie: str | None,
+    updated_cookie_names: set[str],
+) -> str | None:
     if not existing_cookie:
         return client_cookie
-    if not client_cookie:
-        return existing_cookie
-    client_names = {part.partition("=")[0].strip() for part in client_cookie.split(";") if "=" in part}
+    drop_names = set(updated_cookie_names)
+    if client_cookie:
+        drop_names.update(part.partition("=")[0].strip() for part in client_cookie.split(";") if "=" in part)
     kept = [
-        part.strip()
-        for part in existing_cookie.split(";")
-        if part.strip() and part.partition("=")[0].strip() not in client_names
+        part.strip() for part in existing_cookie.split(";") if part.strip() and part.partition("=")[0].strip() not in drop_names
     ]
-    if not kept:
-        return client_cookie
-    return "; ".join([client_cookie, *kept])
+    parts = [part for part in (client_cookie, *kept) if part]
+    return "; ".join(parts) if parts else None
 
 
 def _copy_request(
@@ -218,6 +220,7 @@ def _copy_request(
     body: bytes,
     cookies: httpx.Cookies,
     update_cookies: bool,
+    updated_cookie_names: set[str],
 ) -> httpx.Request:
     headers = httpx.Headers(snapshot.headers)
     headers.pop("transfer-encoding", None)
@@ -225,7 +228,7 @@ def _copy_request(
         existing_cookie = headers.pop("cookie", None)
         probe = httpx.Request(snapshot.method, snapshot.url)
         cookies.set_cookie_header(probe)
-        merged = _merge_cookie_header(existing_cookie, probe.headers.get("cookie"))
+        merged = _merge_cookie_header(existing_cookie, probe.headers.get("cookie"), updated_cookie_names)
         if merged is not None:
             headers["cookie"] = merged
     return httpx.Request(

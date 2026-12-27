@@ -567,3 +567,54 @@ async def test_arequest_with_retry_does_not_leak_override_to_other_client(waits:
     assert inner_calls == 3
     assert outer_calls == 1
     assert waits == pytest.approx([0.0, 0.0])
+
+
+@pytest.mark.parametrize("with_other_update", [False, True], ids=["delete-only", "delete-and-set"])
+@pytest.mark.parametrize("mode", ["request", "stream", "send", "direct"])
+@pytest.mark.asyncio
+async def test_retry_drops_deleted_cookie_and_keeps_request_cookie(
+    waits: list[float], with_other_update: bool, mode: str
+) -> None:
+    seen: list[str | None] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("cookie"))
+        if len(seen) == 1:
+            headers: list[tuple[str, str]] = [("Retry-After", "0"), ("Set-Cookie", "sess=; Max-Age=0; Path=/")]
+            if with_other_update:
+                headers.append(("Set-Cookie", "fresh=1; Path=/"))
+            return httpx.Response(429, headers=headers)
+        return httpx.Response(200)
+
+    url = "https://example.com/logout"
+    req_kwargs: dict[str, typing.Any] = {"cookies": {"auth": "x"}} if with_other_update else {}
+    client_cls = httpx.AsyncClient if mode == "direct" else pytilpack.httpx.RetryAsyncClient
+    client_kwargs: dict[str, typing.Any] = {"transport": httpx.MockTransport(respond)}
+    if mode != "direct":
+        client_kwargs["max_retries"] = 2
+    async with client_cls(**client_kwargs) as client:
+        client.cookies.set("sess", "old", domain="example.com")
+        if mode == "direct":
+            response = await pytilpack.httpx.arequest_with_retry(client, "GET", url, max_retries=2, **req_kwargs)
+            status = response.status_code
+        elif mode == "request":
+            response = await client.get(url, **req_kwargs)
+            status = response.status_code
+        elif mode == "stream":
+            async with client.stream("GET", url, **req_kwargs) as response:
+                status = response.status_code
+        else:
+            response = await client.send(client.build_request("GET", url, **req_kwargs))
+            status = response.status_code
+
+    assert status == 200
+    assert len(seen) == 2
+    assert seen[0] is not None and "sess=old" in seen[0]
+    if with_other_update:
+        assert seen[1] is not None
+        assert "sess=" not in seen[1]
+        assert "fresh=1" in seen[1]
+        assert "auth=x" in seen[1]
+    else:
+        assert seen[1] is None
+    assert waits == pytest.approx([0.0])
