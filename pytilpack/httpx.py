@@ -33,7 +33,7 @@ class RetryAsyncClient(httpx.AsyncClient):
     @typing.override
     async def request(self, method: str, url: httpx.URL | str, **kwargs) -> httpx.Response:
         return await _request_with_retry(
-            super().request,
+            self,
             method,
             url,
             max_retries=self.max_retries,
@@ -58,7 +58,7 @@ async def arequest_with_retry(
     **kwargs,
 ) -> httpx.Response:
     return await _request_with_retry(
-        client.request,
+        client,
         method,
         url,
         max_retries=max_retries,
@@ -71,7 +71,7 @@ async def arequest_with_retry(
 
 
 async def _request_with_retry(
-    request: typing.Callable[..., typing.Awaitable[httpx.Response]],
+    client: httpx.AsyncClient,
     method: str,
     url: httpx.URL | str,
     *,
@@ -83,12 +83,17 @@ async def _request_with_retry(
     **kwargs,
 ) -> httpx.Response:
     backoff = _retry.Backoff(initial_delay, exponential_base, max_delay, max_jitter)
+    send_options = {key: kwargs.pop(key) for key in ("auth", "follow_redirects") if key in kwargs}
     if kwargs.get("headers") is not None:
         kwargs["headers"] = httpx.Headers(kwargs["headers"])
     replayable_files = _replayable_files(kwargs)
+    original_base_url = client.base_url
+    request = client.build_request(method, url, **kwargs)
+    original_url = request.url
+    kwargs.pop("params", None)
     attempt = 1
     while True:
-        resp = await request(method, url, **kwargs)
+        resp = await client.send(request, **send_options)
         if resp.status_code != 429 or attempt >= max_retries:
             return resp
         if attempt == 1 and not await _prepare_replay(resp, kwargs, replayable_files):
@@ -103,6 +108,10 @@ async def _request_with_retry(
             max_retries,
         )
         await asyncio.sleep(wait)
+        if client.base_url != original_base_url:
+            return resp
+        request = client.build_request(method, original_url, **kwargs)
+        request.url = original_url
         attempt += 1
 
 

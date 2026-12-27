@@ -46,26 +46,89 @@ async def test_retry_body(direct: bool, body: str) -> None:
         assert response.status_code == 200
 
 
+@pytest.mark.parametrize("direct", [False, True])
 @pytest.mark.asyncio
-async def test_retry_keeps_original_json() -> None:
+async def test_retry_keeps_original_request(direct: bool) -> None:
     order = {"order": 42}
+    tags = ["b", "a"]
+    params: dict[str, int | list[str]] = {"order": 42, "tag": tags}
     headers = {"Idempotency-Key": "first"}
     sent: list[tuple[bytes, str, str]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://example.com/orders?order=42&tag=b&tag=a"
         sent.append((request.content, request.headers["Content-Type"], request.headers["Idempotency-Key"]))
+        params["order"] = 43
+        tags.clear()
         headers["Idempotency-Key"] = "next"
         order.clear()
         return httpx.Response(429 if len(sent) == 1 else 200, headers={"Retry-After": "0"})
 
-    async with pytilpack.httpx.RetryAsyncClient(transport=httpx.MockTransport(respond)) as client:
-        response = await client.post("https://example.com/orders", json=order, headers=headers)
+    transport = httpx.MockTransport(respond)
+    url = "https://example.com/orders"
+    if direct:
+        async with httpx.AsyncClient(transport=transport) as client:
+            response = await pytilpack.httpx.arequest_with_retry(
+                client, "POST", url, params=params, json=order, headers=headers
+            )
+    else:
+        async with pytilpack.httpx.RetryAsyncClient(transport=transport) as retry_client:
+            response = await retry_client.post(url, params=params, json=order, headers=headers)
     assert response.status_code == 200
     assert len(sent) == 2
     assert sent[0] == sent[1]
     assert json.loads(sent[0][0]) == {"order": 42}
     assert sent[0][1] == "application/json"
     assert sent[0][2] == "first"
+
+
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("with_tags", [False, True])
+@pytest.mark.asyncio
+async def test_retry_keeps_client_query(direct: bool, with_tags: bool) -> None:
+    sent: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        if len(sent) == 1:
+            client.params = httpx.QueryParams(order=43, added=1)
+            return httpx.Response(429, headers={"Retry-After": "0"})
+        return httpx.Response(200)
+
+    url = "https://example.com/orders"
+    params = {"tag": ["b", "a"]} if with_tags else None
+    client_type = httpx.AsyncClient if direct else pytilpack.httpx.RetryAsyncClient
+    async with client_type(transport=httpx.MockTransport(respond), params={"order": 42, "old": 1}) as client:
+        if direct:
+            response = await pytilpack.httpx.arequest_with_retry(client, "GET", url, params=params)
+        else:
+            response = await client.get(url, params=params)
+        assert response.status_code == 200
+        await client.get(url)
+    original = url + "?order=42&old=1" + ("&tag=b&tag=a" if with_tags else "")
+    assert sent == [original, original, url + "?order=43&added=1"]
+
+
+@pytest.mark.asyncio
+async def test_retry_stops_when_base_url_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[str, str]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append((str(request.url), request.headers["Authorization"]))
+        return httpx.Response(429 if len(sent) == 1 else 200, headers={"Retry-After": "0"})
+
+    async def switch_client(_delay: float) -> None:
+        client.base_url = "https://b.example.com"
+        client.headers["Authorization"] = "B"
+
+    monkeypatch.setattr(pytilpack.httpx, "asyncio", types.SimpleNamespace(sleep=switch_client))
+    async with pytilpack.httpx.RetryAsyncClient(
+        transport=httpx.MockTransport(respond), base_url="https://a.example.com", headers={"Authorization": "A"}
+    ) as client:
+        response = await client.post("/orders")
+        assert response.status_code == 429
+        await client.get("/next")
+    assert sent == [("https://a.example.com/orders", "A"), ("https://b.example.com/next", "B")]
 
 
 @pytest.mark.parametrize("direct", [False, True])
