@@ -164,11 +164,12 @@ def test_file_token_cache_preserves_gid_and_restricts_on_chown_error(
     restricted = tmp_path / "restricted.json"
     restricted.write_text("{}", encoding="utf-8")
     restricted.chmod(0o660)
+    restricted_resolved = str(restricted.resolve())
     real_stat = pathlib.Path.stat
 
     def fake_stat(self: pathlib.Path, *args: typing.Any, **kwargs: typing.Any) -> os.stat_result:
         st = real_stat(self, *args, **kwargs)
-        if self == restricted.resolve():
+        if os.fspath(self) == restricted_resolved:
             values = list(st)
             values[stat.ST_GID] = st.st_gid + 1
             return os.stat_result(values)
