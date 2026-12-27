@@ -55,7 +55,7 @@ all = [
     "pyyaml>=6.0",
     "quart-auth>=0.11.0",
     "quart>=0.20.0",
-    "sqlalchemy[asyncio]>=2.0",
+    "sqlalchemy[asyncio]>=2.0.13",
     "tabulate[widechars]>=0.9",
     "tiktoken>=0.6",
     "tinycss2>=1.4",
@@ -95,7 +95,7 @@ pyyaml = [
     "pyyaml>=6.0",
 ]
 sqlalchemy = [
-    "sqlalchemy[asyncio]>=2.0",
+    "sqlalchemy[asyncio]>=2.0.13",
     "tabulate[widechars]>=0.9",
 ]
 tiktoken = [

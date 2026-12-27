@@ -93,9 +93,9 @@ def test_mismatch_is_rejected(
 def test_all_keeps_dependency_extras(docs_root: pathlib.Path) -> None:
     target = docs_root / "pyproject.toml"
     text = target.read_text(encoding="utf-8")
-    before, dependency, after = text.partition('"sqlalchemy[asyncio]>=2.0"')
+    before, dependency, after = text.partition('"sqlalchemy[asyncio]')
     assert dependency
-    target.write_text(before + '"sqlalchemy>=2.0"' + after, encoding="utf-8")
+    target.write_text(before + '"sqlalchemy' + after, encoding="utf-8")
     errors = [error for error in check_docs_api.check(docs_root) if error.startswith("pyproject.toml:all:")]
     assert len(errors) == 1
     assert "不足=['sqlalchemy[asyncio]']" in errors[0]
