@@ -191,7 +191,7 @@ APIの詳細は[ソースコード](https://github.com/ak110/pytilpack/tree/mast
 - `pytilpack.healthcheck`: ヘルスチェック処理関連
 - `pytilpack.htmlrag`: HtmlRAG関連
 - `pytilpack.http`: HTTP関連
-- `pytilpack.httpx`
+- `pytilpack.httpx`: HTTP 429の応答を指数バックオフ（`Retry-After`優先）で再送する。`RetryAsyncClient`は`request()`系メソッドに加えて`stream()`と`send()`も再送する。一度しか読めない本文（非同期ジェネレーターなど）は再送せず429の応答をそのまま返す
 - `pytilpack.sse`: Server-Sent Events関連。`generator`で包んだ非同期ジェネレーターは、送る内容が`interval`秒（既定15秒）途切れるとコメント行（`: ping`）を送る。
   Quartは応答を既定の60秒（設定`RESPONSE_TIMEOUT`）で打ち切るため、
   [QuartのSSEのガイド](https://quart.palletsprojects.com/en/latest/how_to_guides/server_sent_events/)のとおり応答ごとに`timeout`を`None`にする。
