@@ -17,11 +17,12 @@ def load(
     **kwargs,
 ) -> typing.Any:
     try:
-        return loads(pytilpack.io.read_text(source, encoding=encoding, errors=errors), **kwargs)
+        text = pytilpack.io.read_text(source, encoding=encoding, errors=errors)
     except FileNotFoundError:
         if strict:
             raise
         return {}
+    return loads(text, **kwargs)
 
 
 loads = json.loads

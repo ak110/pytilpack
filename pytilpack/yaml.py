@@ -36,11 +36,12 @@ def load(
     Loader=yaml.SafeLoader,
 ) -> typing.Any:
     try:
-        return yaml.load(pytilpack.io.read_text(source, encoding=encoding, errors=errors), Loader=Loader)
+        text = pytilpack.io.read_text(source, encoding=encoding, errors=errors)
     except FileNotFoundError:
         if strict:
             raise
         return {}
+    return yaml.load(text, Loader=Loader)
 
 
 def load_all(
@@ -51,11 +52,12 @@ def load_all(
     Loader=yaml.SafeLoader,
 ) -> list[typing.Any]:
     try:
-        return list(yaml.load_all(pytilpack.io.read_text(source, encoding=encoding, errors=errors), Loader=Loader))
+        text = pytilpack.io.read_text(source, encoding=encoding, errors=errors)
     except FileNotFoundError:
         if strict:
             raise
         return []
+    return list(yaml.load_all(text, Loader=Loader))
 
 
 class CustomDumper(yaml.SafeDumper):

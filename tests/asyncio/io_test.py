@@ -1,6 +1,7 @@
 import collections.abc
 import datetime as dt
 import inspect
+import io
 import json
 import pathlib
 import typing
@@ -51,9 +52,48 @@ async def test_json_operations(tmp_path: pathlib.Path) -> None:
     result = await pytilpack.asyncio.read_json(json_file)
     assert result == test_data
 
-    nonexistent_file = tmp_path / "nonexistent.json"
-    result = await pytilpack.asyncio.read_json(nonexistent_file)
-    assert result == {}
+
+@pytest.mark.parametrize(
+    "name,text",
+    [
+        ("read_json", '{"x":1}'),
+        ("read_jsonc", '{"x":1} // comment'),
+        ("read_yaml", "x: !include missing"),
+        ("read_yaml_all", "x: 1\n---\nx: !include missing"),
+    ],
+)
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.asyncio
+async def test_missing_reference(tmp_path: pathlib.Path, name: str, text: str, strict: bool) -> None:
+    reference = tmp_path / "missing"
+    options: dict[str, typing.Any] = {"strict": strict}
+    if name.startswith("read_json"):
+        options["object_hook"] = lambda _: reference.read_text(encoding="utf-8")
+    else:
+        # pyfltr: allow-comment: SafeLoaderの祖先数はPyYAMLが決める。タグの登録をこの試験に限るため継承する
+        class Loader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
+            pass
+
+        Loader.add_constructor("!include", lambda _loader, _node: reference.read_text(encoding="utf-8"))
+        options["Loader"] = Loader
+
+    with pytest.raises(FileNotFoundError) as error:
+        _SYNC_FUNCTIONS[name](io.StringIO(text), **options)
+    assert error.value.filename == str(reference)
+    with pytest.raises(FileNotFoundError) as error:
+        await getattr(pytilpack.asyncio, name)(io.StringIO(text), **options)
+    assert error.value.filename == str(reference)
+
+
+@pytest.mark.parametrize("name", ["read_json", "read_jsonc", "read_yaml", "read_yaml_all"])
+@pytest.mark.asyncio
+async def test_missing_input(tmp_path: pathlib.Path, name: str) -> None:
+    path = tmp_path / "missing"
+    read = getattr(pytilpack.asyncio, name)
+    assert await read(path) == ([] if name == "read_yaml_all" else {})
+    with pytest.raises(FileNotFoundError) as error:
+        await read(path, strict=True)
+    assert error.value.filename == str(path)
 
 
 @pytest.mark.asyncio
