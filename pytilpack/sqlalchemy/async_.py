@@ -1,5 +1,6 @@
 __lazy_modules__ = [
     "asyncio",
+    "concurrent.futures",
     "contextlib",
     "contextvars",
     "dataclasses",
@@ -16,6 +17,7 @@ __lazy_modules__ = [
 ]
 
 import asyncio
+import concurrent.futures
 import contextlib
 import contextvars
 import dataclasses
@@ -113,10 +115,48 @@ def _running_loop() -> asyncio.AbstractEventLoop | None:
         return None
 
 
+def _is_sqlite_memory_url(url: str | sqlalchemy.engine.URL) -> bool:
+    parsed = sqlalchemy.make_url(url)
+    if parsed.get_backend_name() != "sqlite":
+        return False
+    return parsed.database in (None, "", ":memory:") or parsed.query.get("mode") == "memory"
+
+
+class _MemoryRunner:
+    # pyfltr: allow-comment メモリーDBの内容を同じスレッドの連続するrun_with_sessionで保つため、専用スレッドとループを保持する。
+    def __init__(self) -> None:
+        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self._runner = self._pool.submit(self._open).result()
+
+    @staticmethod
+    def _open() -> asyncio.Runner:
+        runner = asyncio.Runner()
+        runner.__enter__()
+        return runner
+
+    def run[T](self, coro: typing.Coroutine[typing.Any, typing.Any, T]) -> T:
+        ctx = contextvars.copy_context()
+        return self._pool.submit(self._runner.run, coro, context=ctx).result()
+
+    def close(self, cleanup: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, None]]) -> None:
+        def _close() -> None:
+            try:
+                self._runner.run(cleanup())
+            finally:
+                self._runner.close()
+
+        try:
+            self._pool.submit(_close).result()
+        finally:
+            self._pool.shutdown(wait=True)
+
+
 class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _ToDictMixin):
     _init_args: _InitArgs | None = None
 
     _engines: _LoopEngines | None = None
+
+    _memory_runners: threading.local | None = None
 
     session_var: contextvars.ContextVar[sqlalchemy.ext.asyncio.AsyncSession] = contextvars.ContextVar("session_var")
 
@@ -151,6 +191,7 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
             engine_kwargs=engine_kwargs,
         )
         cls._engines = _LoopEngines(cls._create_engine_and_sessionmaker)
+        cls._memory_runners = threading.local() if _is_sqlite_memory_url(url) else None
 
         if eagerly_init:
             cls._get_engine_and_sessionmaker()
@@ -160,6 +201,15 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
         if cls._init_args is None:
             logger.warning(f"未初期化時のterm()呼び出し。{cls.__qualname__}.init()前のため何もせずに戻った（対応不要）")
             return
+        if cls._memory_runners is not None:
+            runner: _MemoryRunner | None = getattr(cls._memory_runners, "runner", None)
+            if runner is not None:
+                cls._memory_runners.runner = None
+                await asyncio.to_thread(runner.close, cls._dispose_current_loop_engines)
+        await cls._dispose_current_loop_engines()
+
+    @classmethod
+    async def _dispose_current_loop_engines(cls) -> None:
         if cls._engines is None:
             return
         for engine in cls._engines.pop():
@@ -317,6 +367,17 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
 
     @classmethod
     def run_with_session[**P, R](cls, func: typing.Callable[P, typing.Awaitable[R]], *args: P.args, **kwargs: P.kwargs) -> R:
+        if cls._memory_runners is not None:
+            runner: _MemoryRunner | None = getattr(cls._memory_runners, "runner", None)
+            if runner is None:
+                runner = _MemoryRunner()
+                cls._memory_runners.runner = runner
+
+            async def memory_wrapper() -> R:
+                async with cls.session_scope():
+                    return await func(*args, **kwargs)
+
+            return runner.run(memory_wrapper())
 
         async def wrapper() -> R:
             try:

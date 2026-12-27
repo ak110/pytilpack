@@ -1,3 +1,4 @@
+import dataclasses
 import io
 
 import pytest
@@ -390,3 +391,54 @@ def test_validate_static_prefix_invalid_raises(value: str) -> None:
 )
 def test_path_has_prefix(path: str, expected: bool) -> None:
     assert pytilpack.web.path_has_prefix(path, "/app") is expected
+
+
+@dataclasses.dataclass
+class _PrefixPinnerFixture:
+    applied: list[str]
+    warned: list[str]
+    pinner: pytilpack.web.PrefixPinner
+
+
+@pytest.fixture(name="prefix_pinner_fixture")
+def _prefix_pinner_fixture() -> _PrefixPinnerFixture:
+    applied: list[str] = []
+    warned: list[str] = []
+    pinner = pytilpack.web.PrefixPinner(apply=applied.append, warn=warned.append)
+    return _PrefixPinnerFixture(applied=applied, warned=warned, pinner=pinner)
+
+
+def test_prefix_pinner_initialize_and_pin(prefix_pinner_fixture: _PrefixPinnerFixture) -> None:
+    applied, warned, pinner = prefix_pinner_fixture.applied, prefix_pinner_fixture.warned, prefix_pinner_fixture.pinner
+    pinner.initialize(None)
+    assert not applied
+    assert not warned
+
+    with pytest.raises(ValueError, match="static_prefixが不正"):
+        pinner.initialize("invalid")
+    assert not applied
+    assert not warned
+
+    pinner.initialize("/static/")
+    assert applied == ["/static"]
+    assert not warned
+    pinner.pin("/static")
+    assert not warned
+    pinner.pin("/other")
+    assert applied == ["/static"]
+    assert len(warned) == 1
+    assert "pin済みの値と異なります" in warned[0]
+    assert "/static" not in warned[0]
+    assert "/other" not in warned[0]
+
+
+def test_prefix_pinner_pin_first_call_and_mismatch(prefix_pinner_fixture: _PrefixPinnerFixture) -> None:
+    applied, warned, pinner = prefix_pinner_fixture.applied, prefix_pinner_fixture.warned, prefix_pinner_fixture.pinner
+    pinner.pin("/app")
+    pinner.pin("/app")
+    assert applied == ["/app"]
+    assert not warned
+    pinner.pin("/other")
+    assert applied == ["/app"]
+    assert len(warned) == 1
+    assert "pin済みの値と異なります" in warned[0]

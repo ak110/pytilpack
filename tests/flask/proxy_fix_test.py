@@ -101,12 +101,28 @@ def test_forged_prefix_does_not_change_cookie_path_of_others():
     assert app.config["SESSION_COOKIE_PATH"] is None
 
 
-def test_static_prefix_sets_cookie_path():
+def test_static_prefix_sets_cookie_path(caplog: pytest.LogCaptureFixture):
     app = _make_session_app({"static_prefix": "/app"})
 
-    response = app.test_client().get("/login", headers={"X-Forwarded-Prefix": "/evil"})
+    with caplog.at_level(logging.WARNING, logger="pytilpack.flask.proxy_fix"):
+        same = app.test_client().get("/login", headers={"X-Forwarded-Prefix": "/app/"})
+        assert _cookie_path(same) == "/app"
+        assert not [r for r in caplog.records if "pin済みの値と異なります" in r.message]
+
+        response = app.test_client().get("/login", headers={"X-Forwarded-Prefix": "/evil"})
 
     assert _cookie_path(response) == "/app"
+    assert any("pin済みの値と異なります" in r.message for r in caplog.records)
+
+
+def test_no_static_prefix_does_not_warn_on_different_prefixes(caplog: pytest.LogCaptureFixture):
+    app = _make_session_app()
+
+    with caplog.at_level(logging.WARNING, logger="pytilpack.flask.proxy_fix"):
+        app.test_client().get("/x", headers={"X-Forwarded-Prefix": "/app1"})
+        app.test_client().get("/x", headers={"X-Forwarded-Prefix": "/app2"})
+
+    assert not [r for r in caplog.records if "pin済みの値と異なります" in r.message]
 
 
 @pytest.mark.parametrize("path", ["/x", "/app/x"])

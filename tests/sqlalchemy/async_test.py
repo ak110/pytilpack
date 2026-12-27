@@ -473,6 +473,55 @@ async def test_run_with_session_in_running_loop_does_not_leave_connections(
         await IsolatedBase.term()
 
 
+def test_run_with_session_memory_db_persists_until_term(pool_connections: _PoolConnections) -> None:
+    IsolatedBase, Item = _make_isolated_base()
+    IsolatedBase.init("sqlite+aiosqlite:///:memory:")
+
+    async def create_table() -> None:
+        async with IsolatedBase.connect() as conn:
+            await conn.run_sync(IsolatedBase.metadata.create_all)
+
+    async def insert_item(name: str) -> None:
+        IsolatedBase.session().add(Item(name=name))
+        await IsolatedBase.session().commit()
+
+    before = pool_connections.opened - pool_connections.closed
+    try:
+        IsolatedBase.run_with_session(create_table)
+        IsolatedBase.run_with_session(insert_item, "first")
+        IsolatedBase.run_with_session(insert_item, "second")
+        assert IsolatedBase.run_with_session(_count_items, Item) == 2
+        assert pool_connections.opened - pool_connections.closed == before + 1
+    finally:
+        asyncio.run(IsolatedBase.term())
+    assert pool_connections.opened - pool_connections.closed == before
+
+
+@pytest.mark.asyncio
+async def test_run_with_session_memory_db_in_running_loop(pool_connections: _PoolConnections) -> None:
+    IsolatedBase, Item = _make_isolated_base()
+    IsolatedBase.init("sqlite+aiosqlite:///:memory:")
+
+    async def create_table() -> None:
+        async with IsolatedBase.connect() as conn:
+            await conn.run_sync(IsolatedBase.metadata.create_all)
+
+    async def insert_item(name: str) -> None:
+        IsolatedBase.session().add(Item(name=name))
+        await IsolatedBase.session().commit()
+
+    before = pool_connections.opened - pool_connections.closed
+    try:
+        IsolatedBase.run_with_session(create_table)
+        IsolatedBase.run_with_session(insert_item, "a")
+        for _ in range(3):
+            assert IsolatedBase.run_with_session(_count_items, Item) == 1
+        assert pool_connections.opened - pool_connections.closed == before + 1
+    finally:
+        await IsolatedBase.term()
+    assert pool_connections.opened - pool_connections.closed == before
+
+
 def test_engine_is_not_shared_between_asyncio_runs(tmp_path, pool_connections: _PoolConnections) -> None:
     IsolatedBase, Item = _make_isolated_base()
     IsolatedBase.init(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")

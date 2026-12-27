@@ -81,6 +81,7 @@ _INNER_IGNORED_HEADERS = frozenset(
         b"x-real-ip",
     }
 )
+_INNER_PREFERRED_HEADERS = frozenset({b"accept", b"authorization", b"accept-language", b"cache-control"})
 _RESPONSE_HOP_HEADERS = frozenset({b"content-length", b"transfer-encoding", b"connection", b"keep-alive"})
 _HTTP_TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 _REQUEST_TARGET = re.compile(rb"/[!-~]*")
@@ -491,10 +492,9 @@ def _inner_scope(scope: Scope, inner: bhttp.Request, root: str, proxy_headers: f
     path = urllib.parse.unquote(raw_path)
     if root and not (path == root or path.startswith(root + "/")):
         return None
-    # pyfltr: allow-comment 受付パスのfetchが自動で付けるAccept: */*より、元のリクエストの形式指定を優先する。
-    skip_outer = _OUTER_ONLY_HEADERS
-    if b"accept" not in proxy_headers and any(name.lower() == b"accept" for name, _ in inner.headers):
-        skip_outer = skip_outer | {b"accept"}
+    # pyfltr: allow-comment 受付パスのfetchが自動で付けるヘッダーより、元のリクエストの指定を優先する4種。
+    inner_preferred = ({name.lower() for name, _ in inner.headers} & _INNER_PREFERRED_HEADERS) - proxy_headers
+    skip_outer = _OUTER_ONLY_HEADERS | inner_preferred
     headers = [(name, value) for name, value in scope["headers"] if name.lower() not in skip_outer]
     outer_names = {name.lower() for name, _ in headers}
     ignored = outer_names | _INNER_IGNORED_HEADERS | proxy_headers

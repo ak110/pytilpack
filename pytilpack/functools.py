@@ -165,6 +165,18 @@ def _apply_retry_override(
     )
 
 
+def _accepts_retry_kwarg(func: typing.Callable[..., typing.Any]) -> bool:
+    try:
+        params = inspect.signature(func).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.kind == inspect.Parameter.VAR_KEYWORD
+        or (param.name == "retry" and param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY))
+        for param in params
+    )
+
+
 def retry[**P, R](
     max_retries: int = 3,
     initial_delay: float = 1.0,
@@ -183,10 +195,18 @@ def retry[**P, R](
 
     def decorator(func: typing.Callable[P, R]) -> typing.Callable[P, R]:
         logger = logging.getLogger(func.__module__)
+        accepts_retry = _accepts_retry_kwarg(func)
 
         def state_for(kwargs: typing.Any) -> _RetryState:
+            retry_arg = kwargs.get("retry")
+            if isinstance(retry_arg, Retry):
+                retry_override: Retry | None = kwargs.pop("retry")
+            else:
+                retry_override = None
+                if retry_arg is None and "retry" in kwargs and not accepts_retry:
+                    kwargs.pop("retry")
             cfg = _apply_retry_override(
-                kwargs.pop("retry") if isinstance(kwargs.get("retry"), Retry) else None,
+                retry_override,
                 max_retries,
                 initial_delay,
                 exponential_base,

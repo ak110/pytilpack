@@ -251,3 +251,46 @@ async def test_arequest_with_retry_direct(waits: list[float]) -> None:
     assert response.json() == {"message": "success"}
     assert sent == [("GET", "/test")] * 3
     assert waits == pytest.approx([0.01, 0.02])
+
+
+@pytest.mark.parametrize("use_retry_client", [False, True], ids=["async-client", "retry-client"])
+@pytest.mark.asyncio
+async def test_arequest_with_retry_runs_subclass_request_and_no_double_retry(
+    waits: list[float], use_retry_client: bool
+) -> None:
+    sent: list[str] = []
+    recorded: list[tuple[str, str]] = []
+
+    class CustomAsyncClient(httpx.AsyncClient):
+        @typing.override
+        async def request(self, method: str, url: httpx.URL | str, **kwargs: typing.Any) -> httpx.Response:
+            recorded.append((method, str(url)))
+            headers = httpx.Headers(kwargs.get("headers"))
+            headers["X-From-Subclass"] = "yes"
+            kwargs["headers"] = headers
+            return await super().request(method, url, **kwargs)
+
+    class CustomRetryClient(pytilpack.httpx.RetryAsyncClient):
+        @typing.override
+        async def request(self, method: str, url: httpx.URL | str, **kwargs: typing.Any) -> httpx.Response:
+            recorded.append((method, str(url)))
+            headers = httpx.Headers(kwargs.get("headers"))
+            headers["X-From-Subclass"] = "yes"
+            kwargs["headers"] = headers
+            return await super().request(method, url, **kwargs)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers["X-From-Subclass"])
+        return httpx.Response(429, headers={"Retry-After": "0"})
+
+    transport = httpx.MockTransport(respond)
+    client: httpx.AsyncClient = (
+        CustomRetryClient(transport=transport, max_retries=3) if use_retry_client else CustomAsyncClient(transport=transport)
+    )
+    async with client:
+        response = await pytilpack.httpx.arequest_with_retry(client, "GET", "https://example.com/custom", max_retries=3)
+
+    assert response.status_code == 429
+    assert sent == ["yes", "yes", "yes"]
+    assert recorded == [("GET", "https://example.com/custom")]
+    assert waits == pytest.approx([0.0, 0.0])

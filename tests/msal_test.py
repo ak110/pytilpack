@@ -87,14 +87,53 @@ def test_file_token_cache(tmp_path: pathlib.Path) -> None:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windowsはファイルのモードで読み取りを制限しない")
 def test_file_token_cache_permission(tmp_path: pathlib.Path) -> None:
-    cache_path = tmp_path / "token_cache.json"
-    cache_path.write_text("{}", encoding="utf-8")
-    cache_path.chmod(0o644)
-    cache = pytilpack.msal.FileTokenCache(cache_path)
+    new_path = tmp_path / "new_cache.json"
+    new_cache = pytilpack.msal.FileTokenCache(new_path)
+    new_cache.get().add({"AppMetadata": {"appmetadata--": {"client_id": None, "environment": None}}})
+    new_cache.save()
+    assert stat.S_IMODE(new_path.stat().st_mode) == 0o600
+
+    existing_path = tmp_path / "token_cache.json"
+    existing_path.write_text("{}", encoding="utf-8")
+    existing_path.chmod(0o640)
+    cache = pytilpack.msal.FileTokenCache(existing_path)
     cache.get().add({"AppMetadata": {"appmetadata--": {"client_id": None, "environment": None}}})
     cache.save()
-    assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
-    assert [p.name for p in tmp_path.iterdir()] == ["token_cache.json"]
+    assert stat.S_IMODE(existing_path.stat().st_mode) == 0o640
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["new_cache.json", "token_cache.json"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windowsは非特権でシンボリックリンクを作れない環境がある")
+def test_file_token_cache_symlink(tmp_path: pathlib.Path) -> None:
+    target_dir = tmp_path / "real"
+    target_dir.mkdir()
+    target_path = target_dir / "token_cache.json"
+    target_path.write_text("{}", encoding="utf-8")
+    target_path.chmod(0o640)
+    link_path = tmp_path / "link.json"
+    link_path.symlink_to(target_path)
+
+    data = {"AppMetadata": {"appmetadata--": {"client_id": None, "environment": None}}}
+    cache = pytilpack.msal.FileTokenCache(link_path)
+    cache.get().add(data)
+    cache.save()
+
+    assert link_path.is_symlink()
+    assert link_path.resolve() == target_path.resolve()
+    assert json.loads(target_path.read_text(encoding="utf-8")) == data
+    assert stat.S_IMODE(target_path.stat().st_mode) == 0o640
+    assert [p.name for p in target_dir.iterdir()] == ["token_cache.json"]
+
+    dangling_target = target_dir / "new_real.json"
+    dangling_link = tmp_path / "dangling.json"
+    dangling_link.symlink_to(dangling_target)
+    dangling_cache = pytilpack.msal.FileTokenCache(dangling_link)
+    dangling_cache.get().add(data)
+    dangling_cache.save()
+
+    assert dangling_link.is_symlink()
+    assert json.loads(dangling_target.read_text(encoding="utf-8")) == data
+    assert stat.S_IMODE(dangling_target.stat().st_mode) == 0o600
 
 
 def test_retry_file_token_cache_save(tmp_path: pathlib.Path) -> None:

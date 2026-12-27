@@ -112,7 +112,8 @@ umaskによらず厳密な権限が必要なファイルは、`os.open(..., mode
 `AsyncMixin`は接続をループをまたいで使わないよう、エンジンとsessionmakerをイベントループごとに持つ。
 ループの外（`eagerly_init`による`init()`の中など）で作ったエンジンはスレッドごとに預かり、そのスレッドで最初に使ったループへ引き渡す。
 `run_with_session`は自分で作ったループを閉じる前に、そのループのエンジンを`dispose()`する。
-ループごとに別のエンジンになるため、`sqlite+aiosqlite:///:memory:`はループごとに別のDBになる。
+ただしSQLiteのインメモリーDB（`sqlite+aiosqlite:///:memory:`など）では、同じスレッドで続けて呼ぶ`run_with_session`が表と内容を引き継げるよう、スレッドごとの専用ループと接続を保持し、`term()`でエンジンとループを閉じる。
+通常はループごとに別のエンジンになるため、`run_with_session`以外で別のイベントループからアクセスすると`sqlite+aiosqlite:///:memory:`はループごとに別のDBになる。
 テストのフィクスチャとテスト本体は同じループで動かす（pytest-asyncioの`asyncio_default_fixture_loop_scope`と`asyncio_default_test_loop_scope`をそろえる）。
 
 同じサブクラスを複数回のフィクスチャのセットアップで使う場合は、`scope="session"`でワーカーごとに1回だけ初期化する。

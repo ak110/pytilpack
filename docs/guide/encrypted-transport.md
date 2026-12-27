@@ -150,7 +150,12 @@ app.asgi_app = pytilpack.quart.ProxyFix(app)
 アプリで利用者名や接続元IPを信頼する場合は、必ず信頼するプロキシを経由させ、利用者が送った該当ヘッダーをプロキシで上書きするか削除する。
 `EncryptedTransport`は、`Forwarded`・`X-Forwarded-*`・`X-Real-IP`を受付パスのリクエストからだけアプリへ渡す。
 
+受付パスのリクエスト（外側）と暗号化した中身（内側）の両方に同名のヘッダーがある時は、外側を優先する。
+ただし、`Accept`・`Authorization`・`Accept-Language`・`Cache-Control`の4つは画面側の指定（内側）を優先する。
+`proxy_headers`に指定した名前は、この4つであっても外側を優先し、外側に無い場合も内側からは渡さない。
+
 認証プロキシが独自のヘッダーで利用者名を渡す場合は、その名前を`proxy_headers`に指定する。
+プロキシが付ける`Authorization`をアプリが信頼する構成では、`Authorization`も`proxy_headers`へ指定する。
 例えば次の設定では、プロキシが`X-Auth-User`を削除した場合も、暗号化した中身から同名のヘッダーを渡さない。
 
 ```python

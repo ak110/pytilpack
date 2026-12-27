@@ -130,12 +130,29 @@ async def test_forged_prefix_does_not_change_cookie_path_of_others():
 
 
 @pytest.mark.asyncio
-async def test_static_prefix_sets_cookie_path():
+async def test_static_prefix_sets_cookie_path(caplog: pytest.LogCaptureFixture):
     app = _make_session_app({"static_prefix": "/app"})
 
-    response = await app.test_client().get("/login", headers={"X-Forwarded-Prefix": "/evil"})
+    with caplog.at_level(logging.WARNING, logger="pytilpack.quart.proxy_fix"):
+        same = await app.test_client().get("/login", headers={"X-Forwarded-Prefix": "/app/"})
+        assert _cookie_paths(same) == ["/app", "/app"]
+        assert not [r for r in caplog.records if "pin済みの値と異なります" in r.message]
+
+        response = await app.test_client().get("/login", headers={"X-Forwarded-Prefix": "/evil"})
 
     assert _cookie_paths(response) == ["/app", "/app"]
+    assert any("pin済みの値と異なります" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_no_static_prefix_does_not_warn_on_different_prefixes(caplog: pytest.LogCaptureFixture):
+    app = _make_session_app()
+
+    with caplog.at_level(logging.WARNING, logger="pytilpack.quart.proxy_fix"):
+        await app.test_client().get("/x", headers={"X-Forwarded-Prefix": "/app1"})
+        await app.test_client().get("/x", headers={"X-Forwarded-Prefix": "/app2"})
+
+    assert not [r for r in caplog.records if "pin済みの値と異なります" in r.message]
 
 
 @pytest.mark.asyncio

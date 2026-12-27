@@ -1,6 +1,8 @@
-__lazy_modules__ = ["asyncio", "httpx", "logging", "pytilpack", "pytilpack.http", "typing"]
+__lazy_modules__ = ["asyncio", "contextvars", "dataclasses", "httpx", "logging", "pytilpack", "pytilpack.http", "typing"]
 
 import asyncio
+import contextvars
+import dataclasses
 import logging
 import typing
 
@@ -10,6 +12,18 @@ import pytilpack.http
 from pytilpack import _retry
 
 logger = logging.getLogger(__name__)
+
+
+@dataclasses.dataclass(frozen=True)
+class _RetrySettings:
+    max_retries: int
+    initial_delay: float
+    exponential_base: float
+    max_delay: float
+    max_jitter: float
+
+
+_active_retry: contextvars.ContextVar[_RetrySettings | None] = contextvars.ContextVar("_active_retry", default=None)
 
 
 class RetryAsyncClient(httpx.AsyncClient):
@@ -32,15 +46,22 @@ class RetryAsyncClient(httpx.AsyncClient):
 
     @typing.override
     async def request(self, method: str, url: httpx.URL | str, **kwargs) -> httpx.Response:
+        override = _active_retry.get()
+        settings = (
+            override
+            if override is not None
+            else _RetrySettings(self.max_retries, self.initial_delay, self.exponential_base, self.max_delay, self.max_jitter)
+        )
         return await _request_with_retry(
             self,
             method,
             url,
-            max_retries=self.max_retries,
-            initial_delay=self.initial_delay,
-            exponential_base=self.exponential_base,
-            max_delay=self.max_delay,
-            max_jitter=self.max_jitter,
+            max_retries=settings.max_retries,
+            initial_delay=settings.initial_delay,
+            exponential_base=settings.exponential_base,
+            max_delay=settings.max_delay,
+            max_jitter=settings.max_jitter,
+            use_client_request=False,
             **kwargs,
         )
 
@@ -57,6 +78,12 @@ async def arequest_with_retry(
     max_jitter: float = 0.5,
     **kwargs,
 ) -> httpx.Response:
+    if isinstance(client, RetryAsyncClient):
+        token = _active_retry.set(_RetrySettings(max_retries, initial_delay, exponential_base, max_delay, max_jitter))
+        try:
+            return await client.request(method, url, **kwargs)
+        finally:
+            _active_retry.reset(token)
     return await _request_with_retry(
         client,
         method,
@@ -66,6 +93,7 @@ async def arequest_with_retry(
         exponential_base=exponential_base,
         max_delay=max_delay,
         max_jitter=max_jitter,
+        use_client_request=True,
         **kwargs,
     )
 
@@ -80,6 +108,7 @@ async def _request_with_retry(
     exponential_base: float,
     max_delay: float,
     max_jitter: float,
+    use_client_request: bool,
     **kwargs,
 ) -> httpx.Response:
     backoff = _retry.Backoff(initial_delay, exponential_base, max_delay, max_jitter)
@@ -88,12 +117,19 @@ async def _request_with_retry(
         kwargs["headers"] = httpx.Headers(kwargs["headers"])
     replayable_files = _replayable_files(kwargs)
     original_base_url = client.base_url
-    request = client.build_request(method, url, **kwargs)
-    original_url = request.url
-    kwargs.pop("params", None)
+    if use_client_request:
+        resp = await client.request(method, url, **kwargs, **send_options)
+        first_request = resp.history[0].request if resp.history else resp.request
+        original_url = first_request.url
+        kwargs["headers"] = httpx.Headers(first_request.headers)
+        kwargs.pop("params", None)
+    else:
+        request = client.build_request(method, url, **kwargs)
+        original_url = request.url
+        kwargs.pop("params", None)
+        resp = await client.send(request, **send_options)
     attempt = 1
     while True:
-        resp = await client.send(request, **send_options)
         if resp.status_code != 429 or attempt >= max_retries:
             return resp
         if attempt == 1 and not await _prepare_replay(resp, kwargs, replayable_files):
@@ -112,6 +148,7 @@ async def _request_with_retry(
             return resp
         request = client.build_request(method, original_url, **kwargs)
         request.url = original_url
+        resp = await client.send(request, **send_options)
         attempt += 1
 
 

@@ -350,6 +350,17 @@ async def test_retry_passes_own_retry_argument() -> None:
         assert await f_async(retry=value) is value
     assert f(retry=pytilpack.functools.Retry(max_retries=2)) is True
 
+    @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+    def no_retry_arg(x: int) -> int:
+        return x
+
+    @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+    async def no_retry_arg_async(x: int) -> int:
+        return x
+
+    assert no_retry_arg(1, retry=None) == 1  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
+    assert await no_retry_arg_async(2, retry=None) == 2  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
+
 
 @pytest.mark.parametrize("override", [False, True])
 def test_retry_accepts_one_shot_iterators(override: bool) -> None:

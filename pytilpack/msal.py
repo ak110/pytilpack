@@ -11,6 +11,7 @@ __lazy_modules__ = [
     "os",
     "pathlib",
     "secrets",
+    "stat",
     "threading",
 ]
 
@@ -19,6 +20,7 @@ import datetime as dt
 import os
 import pathlib
 import secrets
+import stat
 import threading
 
 import azure.core
@@ -75,12 +77,24 @@ class FileTokenCache:
             if self.cache.has_state_changed:
                 try:
                     data = self.cache.serialize().encode("utf-8", errors="replace")
-                    temp_path = self.cache_path.with_name(f".{self.cache_path.name}.{secrets.token_hex(8)}.tmp")
+                    target_path = self.cache_path.resolve()
+                    existing_mode: int | None = None
+                    if os.name != "nt":
+                        try:
+                            st = target_path.stat()
+                        except FileNotFoundError:
+                            pass
+                        else:
+                            if stat.S_ISREG(st.st_mode):
+                                existing_mode = stat.S_IMODE(st.st_mode)
+                    temp_path = target_path.with_name(f".{target_path.name}.{secrets.token_hex(8)}.tmp")
                     fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
                     try:
                         with os.fdopen(fd, "wb") as file:
                             file.write(data)
-                        os.replace(temp_path, self.cache_path)
+                        if existing_mode is not None:
+                            os.chmod(temp_path, existing_mode)
+                        os.replace(temp_path, target_path)
                     except BaseException:
                         temp_path.unlink(missing_ok=True)
                         raise
