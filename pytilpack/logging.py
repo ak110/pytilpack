@@ -176,20 +176,18 @@ class _MultiprocessRotatingFileHandler(logging.handlers.RotatingFileHandler):
 @contextlib.contextmanager
 def timer(name: str, logger: logging.Logger | None = None):
     start_time = time.perf_counter()
-    has_error = False
+    completed = False
     try:
         yield
-    except Exception:
-        has_error = True
-        raise
+        completed = True
     finally:
         elapsed = time.perf_counter() - start_time
         if logger is None:
             logger = _logger
-        if has_error:
-            logger.warning(f"[{name}] failed in {elapsed:.0f} s. The exception was re-raised; see its traceback for the cause.")
-        else:
+        if completed:
             logger.info(f"[{name}] done in {elapsed:.0f} s")
+        else:
+            logger.warning(f"[{name}] failed in {elapsed:.0f} s. The exception was re-raised; see its traceback for the cause.")
 
 
 def exception_with_dedup(

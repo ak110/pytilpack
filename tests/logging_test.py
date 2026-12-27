@@ -48,15 +48,18 @@ def test_logging(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture) -> None:
 
 
 def test_timer(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
-    ticks = iter((100, 103, 100, 103))
+    ticks = iter((100, 103))
     monkeypatch.setattr(pytilpack.logging, "time", types.SimpleNamespace(perf_counter=lambda: next(ticks)))
     with caplog.at_level(logging.INFO), pytilpack.logging.timer("test"):
         pass
     assert caplog.record_tuples == [("pytilpack.logging", logging.INFO, "[test] done in 3 s")]
 
-    caplog.clear()
-    error = ValueError("timer failure")
-    with caplog.at_level(logging.INFO), pytest.raises(ValueError) as caught, pytilpack.logging.timer("test"):
+
+@pytest.mark.parametrize("error", [ValueError("timer failure"), asyncio.CancelledError()])
+def test_timer_failure(error: BaseException, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    ticks = iter((100, 103))
+    monkeypatch.setattr(pytilpack.logging, "time", types.SimpleNamespace(perf_counter=lambda: next(ticks)))
+    with caplog.at_level(logging.INFO), pytest.raises(type(error)) as caught, pytilpack.logging.timer("test"):
         raise error
     assert caught.value is error
     (record,) = caplog.records
