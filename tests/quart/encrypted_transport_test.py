@@ -368,6 +368,50 @@ async def test_proxy_headers(outer: bool, inner: bool) -> None:
     assert json.loads(result.content) == expected | {name: [value] for name, value in (outer_headers | ordinary).items()}
 
 
+@pytest.mark.parametrize("protect_auth", [False, True])
+@pytest.mark.asyncio
+async def test_inner_preferred_headers_and_proxy_headers_override(protect_auth: bool) -> None:
+    proxy_headers = ["X-Auth-User", "Authorization"] if protect_auth else ["X-Auth-User"]
+    app, _, _ = _make_app(proxy_headers=proxy_headers)
+    names = ("Accept", "Authorization", "Accept-Language", "Cache-Control", "X-Identity", "X-Auth-User")
+
+    @app.get("/headers")
+    async def headers():
+        return {name: quart.request.headers.getlist(name) for name in names}
+
+    outer_headers = {
+        "Accept": "*/*",
+        "Authorization": "Basic proxy",
+        "Accept-Language": "en-US",
+        "Cache-Control": "no-cache",
+        "X-Identity": "outer-user",
+        "X-Auth-User": "alice",
+    }
+    inner_headers = [
+        (b"accept", b"application/json"),
+        (b"authorization", b"Bearer app-token"),
+        (b"accept-language", b"ja"),
+        (b"cache-control", b"max-age=60"),
+        (b"x-identity", b"inner-user"),
+        (b"x-auth-user", b"admin"),
+    ]
+    config = await (await app.test_client().get("/__transport/config")).get_json()
+    encapsulator, response = await _post_encrypted(
+        app, config, _request(b"/headers", headers=inner_headers), outer_headers=outer_headers
+    )
+    result = json.loads(
+        bhttp.decode_response(_open_response(encapsulator, typing.cast(bytes, await response.get_data()))).content
+    )
+    assert result == {
+        "Accept": ["application/json"],
+        "Authorization": ["Basic proxy"] if protect_auth else ["Bearer app-token"],
+        "Accept-Language": ["ja"],
+        "Cache-Control": ["max-age=60"],
+        "X-Identity": ["outer-user"],
+        "X-Auth-User": ["alice"],
+    }
+
+
 @pytest.mark.asyncio
 async def test_rejects_without_calling_app() -> None:
     app, _, calls = _make_app()

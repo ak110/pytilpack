@@ -40,8 +40,10 @@ class ProxyFix:
         self._x_prefix = x_prefix
         self.trusted_hosts = list(trusted_hosts) if trusted_hosts is not None else None
 
+        self._pin: pytilpack.web.PrefixPinner | None = None
         if static_prefix is not None:
-            self._apply_prefix_to_config(pytilpack.web.validate_static_prefix(static_prefix))
+            self._pin = pytilpack.web.PrefixPinner(apply=self._apply_prefix_to_config, warn=logger.warning)
+            self._pin.initialize(static_prefix)
 
     def _apply_prefix_to_config(self, prefix: str) -> None:
         self.quartapp.config["APPLICATION_ROOT"] = prefix
@@ -105,6 +107,8 @@ class ProxyFix:
                         raw_path = scope.get("raw_path")
                         if raw_path is not None:
                             scope["raw_path"] = prefix.encode("ascii") + raw_path
+                    if self._pin is not None:
+                        self._pin.pin(prefix)
 
             scope["headers"] = headers
 

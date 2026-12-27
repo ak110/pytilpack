@@ -7,6 +7,7 @@ __lazy_modules__ = [
     "pytilpack",
     "pytilpack.http",
     "pytilpack.python",
+    "sys",
     "time",
     "typing",
 ]
@@ -16,6 +17,7 @@ import dataclasses
 import functools
 import inspect
 import logging
+import sys
 import time
 import typing
 
@@ -165,6 +167,22 @@ def _apply_retry_override(
     )
 
 
+def _has_retry_param(func: typing.Callable[..., typing.Any]) -> bool:
+    try:
+        if sys.version_info >= (3, 14):
+            import annotationlib  # noqa: PLC0415  # pylint: disable=import-outside-toplevel
+
+            sig = inspect.signature(func, annotation_format=annotationlib.Format.STRING)
+        else:
+            sig = inspect.signature(func)
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.name == "retry" and param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        for param in sig.parameters.values()
+    )
+
+
 def retry[**P, R](
     max_retries: int = 3,
     initial_delay: float = 1.0,
@@ -183,10 +201,18 @@ def retry[**P, R](
 
     def decorator(func: typing.Callable[P, R]) -> typing.Callable[P, R]:
         logger = logging.getLogger(func.__module__)
+        has_retry_param = _has_retry_param(func)
 
         def state_for(kwargs: typing.Any) -> _RetryState:
+            retry_arg = kwargs.get("retry")
+            if isinstance(retry_arg, Retry):
+                retry_override: Retry | None = kwargs.pop("retry")
+            else:
+                retry_override = None
+                if retry_arg is None and "retry" in kwargs and not has_retry_param:
+                    kwargs.pop("retry")
             cfg = _apply_retry_override(
-                kwargs.pop("retry") if isinstance(kwargs.get("retry"), Retry) else None,
+                retry_override,
                 max_retries,
                 initial_delay,
                 exponential_base,

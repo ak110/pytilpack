@@ -1,3 +1,4 @@
+import io
 import json
 import types
 import typing
@@ -126,9 +127,13 @@ async def test_retry_stops_when_base_url_changes(monkeypatch: pytest.MonkeyPatch
         transport=httpx.MockTransport(respond), base_url="https://a.example.com", headers={"Authorization": "A"}
     ) as client:
         response = await client.post("/orders")
-        assert response.status_code == 429
+        assert response.status_code == 200
         await client.get("/next")
-    assert sent == [("https://a.example.com/orders", "A"), ("https://b.example.com/next", "B")]
+    assert sent == [
+        ("https://a.example.com/orders", "A"),
+        ("https://a.example.com/orders", "A"),
+        ("https://b.example.com/next", "B"),
+    ]
 
 
 @pytest.mark.parametrize("direct", [False, True])
@@ -251,3 +256,365 @@ async def test_arequest_with_retry_direct(waits: list[float]) -> None:
     assert response.json() == {"message": "success"}
     assert sent == [("GET", "/test")] * 3
     assert waits == pytest.approx([0.01, 0.02])
+
+
+@pytest.mark.parametrize("use_retry_client", [False, True], ids=["async-client", "retry-client"])
+@pytest.mark.asyncio
+async def test_arequest_with_retry_runs_subclass_request_and_no_double_retry(
+    waits: list[float], use_retry_client: bool
+) -> None:
+    sent: list[str] = []
+    recorded: list[tuple[str, str]] = []
+
+    class CustomAsyncClient(httpx.AsyncClient):
+        @typing.override
+        async def request(self, method: str, url: httpx.URL | str, **kwargs: typing.Any) -> httpx.Response:
+            recorded.append((method, str(url)))
+            headers = httpx.Headers(kwargs.get("headers"))
+            headers["X-From-Subclass"] = "yes"
+            kwargs["headers"] = headers
+            return await super().request(method, url, **kwargs)
+
+    class CustomRetryClient(pytilpack.httpx.RetryAsyncClient):
+        @typing.override
+        async def request(self, method: str, url: httpx.URL | str, **kwargs: typing.Any) -> httpx.Response:
+            recorded.append((method, str(url)))
+            headers = httpx.Headers(kwargs.get("headers"))
+            headers["X-From-Subclass"] = "yes"
+            kwargs["headers"] = headers
+            return await super().request(method, url, **kwargs)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers["X-From-Subclass"])
+        return httpx.Response(429, headers={"Retry-After": "0"})
+
+    transport = httpx.MockTransport(respond)
+    client: httpx.AsyncClient = (
+        CustomRetryClient(transport=transport, max_retries=3) if use_retry_client else CustomAsyncClient(transport=transport)
+    )
+    async with client:
+        response = await pytilpack.httpx.arequest_with_retry(client, "GET", "https://example.com/custom", max_retries=3)
+
+    assert response.status_code == 429
+    assert sent == ["yes", "yes", "yes"]
+    assert recorded == [("GET", "https://example.com/custom")]
+    assert waits == pytest.approx([0.0, 0.0])
+
+
+@pytest.mark.parametrize("mode", ["stream", "send"])
+@pytest.mark.parametrize("uncached", [False, True], ids=["bytes", "uncached"])
+@pytest.mark.asyncio
+async def test_retry_async_client_stream_and_send(waits: list[float], mode: str, uncached: bool) -> None:
+    sent: list[bytes] = []
+
+    async def body_stream() -> typing.AsyncIterator[bytes]:
+        yield b"payload"
+
+    class StreamingTransport(httpx.AsyncBaseTransport):
+        @typing.override
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            assert isinstance(request.stream, httpx.AsyncByteStream)
+            sent.append(b"".join([chunk async for chunk in request.stream]))
+            status = 429 if len(sent) == 1 else 200
+            return httpx.Response(status, headers={"Retry-After": "0"}, content=b"ok")
+
+    content: bytes | typing.AsyncIterator[bytes] = body_stream() if uncached else b"payload"
+    url = "https://example.com/upload"
+    async with pytilpack.httpx.RetryAsyncClient(transport=StreamingTransport(), max_retries=2) as client:
+        if mode == "stream":
+            async with client.stream("POST", url, content=content) as response:
+                status = response.status_code
+                text = await response.aread()
+        else:
+            request = client.build_request("POST", url, content=content)
+            response = await client.send(request)
+            status = response.status_code
+            text = response.content
+
+    if uncached:
+        assert status == 429
+        assert sent == [b"payload"]
+        assert not waits
+    else:
+        assert status == 200
+        assert text == b"ok"
+        assert sent == [b"payload", b"payload"]
+        assert waits == pytest.approx([0.0])
+
+
+@pytest.mark.parametrize("mode", ["request", "stream", "send", "direct"])
+@pytest.mark.asyncio
+async def test_retry_propagates_set_cookie_from_429(waits: list[float], mode: str) -> None:
+    seen_cookies: list[str | None] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen_cookies.append(request.headers.get("cookie"))
+        if len(seen_cookies) == 1:
+            return httpx.Response(429, headers={"Retry-After": "0", "Set-Cookie": "session=abc; Path=/"})
+        if len(seen_cookies) == 2:
+            return httpx.Response(429, headers={"Retry-After": "0"})
+        return httpx.Response(200, content=b"done")
+
+    url = "https://example.com/items"
+    if mode == "direct":
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            response = await pytilpack.httpx.arequest_with_retry(client, "GET", url, max_retries=3)
+            status = response.status_code
+    else:
+        async with pytilpack.httpx.RetryAsyncClient(transport=httpx.MockTransport(respond), max_retries=3) as retry_client:
+            if mode == "request":
+                response = await retry_client.get(url)
+                status = response.status_code
+            elif mode == "stream":
+                async with retry_client.stream("GET", url) as response:
+                    status = response.status_code
+            else:
+                response = await retry_client.send(retry_client.build_request("GET", url))
+                status = response.status_code
+
+    assert status == 200
+    assert seen_cookies == [None, "session=abc", "session=abc"]
+    assert waits == pytest.approx([0.0, 0.0])
+
+
+class _OneShotAsyncIter:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+        self._done = False
+
+    def __aiter__(self) -> typing.AsyncIterator[bytes]:
+        return self
+
+    async def __anext__(self) -> bytes:
+        if self._done:
+            raise StopAsyncIteration
+        self._done = True
+        return self._data
+
+
+class _NonSeekableFile:
+    def __init__(self, data: bytes) -> None:
+        self._buf = io.BytesIO(data)
+
+    def read(self, size: int = -1) -> bytes:
+        return self._buf.read(size)
+
+    def seekable(self) -> bool:
+        return False
+
+
+@pytest.mark.parametrize("mode", ["request", "stream", "send", "direct"])
+@pytest.mark.parametrize("kind", ["async-iter", "non-seekable-file", "seekable-file"])
+@pytest.mark.asyncio
+async def test_retry_non_replayable_and_seekable_bodies(waits: list[float], mode: str, kind: str) -> None:
+    sent: list[bytes] = []
+
+    class StreamingTransport(httpx.AsyncBaseTransport):
+        @typing.override
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            assert isinstance(request.stream, httpx.AsyncByteStream)
+            sent.append(b"".join([chunk async for chunk in request.stream]))
+            return httpx.Response(429 if len(sent) == 1 else 200, headers={"Retry-After": "0"})
+
+    url = "https://example.com/upload"
+    kwargs: dict[str, typing.Any]
+    if kind == "async-iter":
+        kwargs = {"content": _OneShotAsyncIter(b"abcdef")}
+    elif kind == "non-seekable-file":
+        kwargs = {"files": {"file": ("a.txt", _NonSeekableFile(b"abcdef"))}}
+    else:
+        kwargs = {"files": {"file": ("a.txt", io.BytesIO(b"abcdef"))}}
+
+    if mode == "direct":
+        async with httpx.AsyncClient(transport=StreamingTransport()) as client:
+            response = await pytilpack.httpx.arequest_with_retry(client, "POST", url, max_retries=2, **kwargs)
+            status = response.status_code
+    else:
+        async with pytilpack.httpx.RetryAsyncClient(transport=StreamingTransport(), max_retries=2) as retry_client:
+            if mode == "request":
+                response = await retry_client.post(url, **kwargs)
+                status = response.status_code
+            elif mode == "stream":
+                async with retry_client.stream("POST", url, **kwargs) as response:
+                    status = response.status_code
+            else:
+                response = await retry_client.send(retry_client.build_request("POST", url, **kwargs))
+                status = response.status_code
+
+    if kind == "seekable-file":
+        assert status == 200
+        assert len(sent) == 2
+        assert sent[0] == sent[1]
+        assert b"abcdef" in sent[0]
+        assert waits == pytest.approx([0.0])
+    else:
+        assert status == 429
+        assert len(sent) == 1
+        assert b"abcdef" in sent[0]
+        assert not waits
+
+
+@pytest.mark.parametrize("mode", ["request", "stream", "send", "direct"])
+@pytest.mark.parametrize("via", ["headers", "cookies"])
+@pytest.mark.asyncio
+async def test_retry_preserves_request_cookies_with_set_cookie(waits: list[float], mode: str, via: str) -> None:
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("cookie", ""))
+        if len(seen) == 1:
+            return httpx.Response(429, headers={"Retry-After": "0", "Set-Cookie": "s=1; Path=/"})
+        return httpx.Response(200)
+
+    url = "https://example.com/auth"
+    kwargs: dict[str, typing.Any] = {"headers": {"Cookie": "auth=x"}} if via == "headers" else {"cookies": {"auth": "x"}}
+    if mode == "direct":
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            response = await pytilpack.httpx.arequest_with_retry(client, "GET", url, max_retries=2, **kwargs)
+            status = response.status_code
+    else:
+        async with pytilpack.httpx.RetryAsyncClient(transport=httpx.MockTransport(respond), max_retries=2) as retry_client:
+            if mode == "request":
+                response = await retry_client.get(url, **kwargs)
+                status = response.status_code
+            elif mode == "stream":
+                async with retry_client.stream("GET", url, **kwargs) as response:
+                    status = response.status_code
+            else:
+                response = await retry_client.send(retry_client.build_request("GET", url, **kwargs))
+                status = response.status_code
+
+    assert status == 200
+    assert len(seen) == 2
+    assert "auth=x" in seen[0]
+    assert "auth=x" in seen[1]
+    assert "s=1" in seen[1]
+    assert waits == pytest.approx([0.0])
+
+
+@pytest.mark.parametrize("mode", ["request", "stream", "send", "direct"])
+@pytest.mark.asyncio
+async def test_retry_with_token_fetching_auth(waits: list[float], mode: str) -> None:
+    paths: list[str] = []
+
+    class TokenAuth(httpx.Auth):
+        @typing.override
+        def auth_flow(self, request: httpx.Request) -> typing.Generator[httpx.Request, httpx.Response, None]:
+            token_resp = yield httpx.Request("POST", "https://example.com/token")
+            request.headers["Authorization"] = f"Bearer {token_resp.text}"
+            yield request
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/token":
+            return httpx.Response(200, text="tok")
+        assert request.headers["Authorization"] == "Bearer tok"
+        return httpx.Response(429 if paths.count("/data") == 1 else 200, headers={"Retry-After": "0"})
+
+    url = "https://example.com/data"
+    auth = TokenAuth()
+    if mode == "direct":
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            response = await pytilpack.httpx.arequest_with_retry(client, "POST", url, max_retries=2, auth=auth)
+            status = response.status_code
+    else:
+        async with pytilpack.httpx.RetryAsyncClient(transport=httpx.MockTransport(respond), max_retries=2) as retry_client:
+            if mode == "request":
+                response = await retry_client.post(url, auth=auth)
+                status = response.status_code
+            elif mode == "stream":
+                async with retry_client.stream("POST", url, auth=auth) as response:
+                    status = response.status_code
+            else:
+                response = await retry_client.send(retry_client.build_request("POST", url), auth=auth)
+                status = response.status_code
+
+    assert status == 200
+    assert paths == ["/token", "/data", "/token", "/data"]
+    assert waits == pytest.approx([0.0])
+
+
+@pytest.mark.asyncio
+async def test_arequest_with_retry_does_not_leak_override_to_other_client(waits: list[float]) -> None:
+    inner_calls = 0
+    outer_calls = 0
+
+    def inner_respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal inner_calls
+        inner_calls += 1
+        return httpx.Response(429 if inner_calls < 3 else 200, headers={"Retry-After": "0"})
+
+    def outer_respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal outer_calls
+        outer_calls += 1
+        return httpx.Response(429, headers={"Retry-After": "0"})
+
+    async with pytilpack.httpx.RetryAsyncClient(transport=httpx.MockTransport(inner_respond), max_retries=3) as inner_client:
+
+        class OuterClient(pytilpack.httpx.RetryAsyncClient):
+            @typing.override
+            async def request(self, method: str, url: httpx.URL | str, **kwargs: typing.Any) -> httpx.Response:
+                nested = await inner_client.get("https://example.com/nested")
+                assert nested.status_code == 200
+                return await super().request(method, url, **kwargs)
+
+        async with OuterClient(transport=httpx.MockTransport(outer_respond), max_retries=5) as outer_client:
+            response = await pytilpack.httpx.arequest_with_retry(
+                outer_client, "GET", "https://example.com/outer", max_retries=1
+            )
+
+    assert response.status_code == 429
+    assert inner_calls == 3
+    assert outer_calls == 1
+    assert waits == pytest.approx([0.0, 0.0])
+
+
+@pytest.mark.parametrize("with_other_update", [False, True], ids=["delete-only", "delete-and-set"])
+@pytest.mark.parametrize("mode", ["request", "stream", "send", "direct"])
+@pytest.mark.asyncio
+async def test_retry_drops_deleted_cookie_and_keeps_request_cookie(
+    waits: list[float], with_other_update: bool, mode: str
+) -> None:
+    seen: list[str | None] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("cookie"))
+        if len(seen) == 1:
+            headers: list[tuple[str, str]] = [("Retry-After", "0"), ("Set-Cookie", "sess=; Max-Age=0; Path=/")]
+            if with_other_update:
+                headers.append(("Set-Cookie", "fresh=1; Path=/"))
+            return httpx.Response(429, headers=headers)
+        return httpx.Response(200)
+
+    url = "https://example.com/logout"
+    req_kwargs: dict[str, typing.Any] = {"cookies": {"auth": "x"}} if with_other_update else {}
+    client_cls = httpx.AsyncClient if mode == "direct" else pytilpack.httpx.RetryAsyncClient
+    client_kwargs: dict[str, typing.Any] = {"transport": httpx.MockTransport(respond)}
+    if mode != "direct":
+        client_kwargs["max_retries"] = 2
+    async with client_cls(**client_kwargs) as client:
+        client.cookies.set("sess", "old", domain="example.com")
+        if mode == "direct":
+            response = await pytilpack.httpx.arequest_with_retry(client, "GET", url, max_retries=2, **req_kwargs)
+            status = response.status_code
+        elif mode == "request":
+            response = await client.get(url, **req_kwargs)
+            status = response.status_code
+        elif mode == "stream":
+            async with client.stream("GET", url, **req_kwargs) as response:
+                status = response.status_code
+        else:
+            response = await client.send(client.build_request("GET", url, **req_kwargs))
+            status = response.status_code
+
+    assert status == 200
+    assert len(seen) == 2
+    assert seen[0] is not None and "sess=old" in seen[0]
+    if with_other_update:
+        assert seen[1] is not None
+        assert "sess=" not in seen[1]
+        assert "fresh=1" in seen[1]
+        assert "auth=x" in seen[1]
+    else:
+        assert seen[1] is None
+    assert waits == pytest.approx([0.0])
