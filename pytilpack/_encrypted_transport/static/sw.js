@@ -9,6 +9,9 @@
   const ABORT_MESSAGE = "pytilpack-transport-abort";
   const SEND_MESSAGE = "pytilpack-transport-send";
   const RELEASE_READS_MESSAGE = "pytilpack-transport-release-reads";
+  const REQUEST_ID_HEADER = "x-pytilpack-transport-request-id";
+  const RELEASED_ID_TTL = 30000;
+  const RELEASED_ID_LIMIT = 100;
   const REFERRER_POLICY = "strict-origin";
   const KEM_P256 = 0x0010;
   const KDF_HKDF_SHA256 = 0x0001;
@@ -332,15 +335,78 @@
   // pyfltr: allow-comment ブラウザは、画面を閉じてもService Workerの通信を打ち切らない。
   // pyfltr: allow-comment 応答の来ない通信がHTTP/1.1の同時接続の上限（1サーバーあたり6本）を占めると次の画面遷移を送れないため、依頼した画面を記録して打ち切る。
   const inflight = new Set();
+  const pendingReads = new Set();
+  const releasedIds = new Map();
   let requestCount = 0;
 
   const isRead = (request) => request.method === "GET" || request.method === "HEAD";
 
+  function readRequestId(request) {
+    const value = request.headers.get(REQUEST_ID_HEADER);
+    return value || null;
+  }
+
+  function rememberReleasedId(requestId) {
+    const existing = releasedIds.get(requestId);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      releasedIds.delete(requestId);
+    }
+    const timer = setTimeout(() => releasedIds.delete(requestId), RELEASED_ID_TTL);
+    releasedIds.set(requestId, timer);
+    while (releasedIds.size > RELEASED_ID_LIMIT) {
+      const [oldestId, oldestTimer] = releasedIds.entries().next().value;
+      clearTimeout(oldestTimer);
+      releasedIds.delete(oldestId);
+    }
+  }
+
+  function consumeReleasedId(requestId) {
+    const timer = releasedIds.get(requestId);
+    if (timer === undefined) return false;
+    clearTimeout(timer);
+    releasedIds.delete(requestId);
+    return true;
+  }
+
+  function trackPendingRead(request, clientId, order, signal) {
+    if (!isRead(request)) return { requestId: null, signal, cleanup: () => {} };
+    const requestId = readRequestId(request);
+    const abort = new AbortController();
+    const onAbort = () => abort.abort(signal.reason);
+    if (signal) {
+      if (signal.aborted) abort.abort(signal.reason);
+      else signal.addEventListener("abort", onAbort);
+    }
+    if (requestId && consumeReleasedId(requestId)) abort.abort();
+    const entry = { request: { clientId, order, requestId }, abort };
+    pendingReads.add(entry);
+    return {
+      requestId,
+      signal: abort.signal,
+      cleanup() {
+        pendingReads.delete(entry);
+        if (signal) signal.removeEventListener("abort", onAbort);
+      },
+    };
+  }
+
   // pyfltr: allow-comment 更新系の要求は、結果が分からなくなるため打ち切らない。
   function releaseReads(matches) {
+    let matched = false;
     for (const entry of [...inflight]) {
-      if (isRead(entry.request) && matches(entry.request)) entry.abort.abort();
+      if (isRead(entry.request) && matches(entry.request)) {
+        matched = true;
+        entry.abort.abort();
+      }
     }
+    for (const entry of [...pendingReads]) {
+      if (matches(entry.request)) {
+        matched = true;
+        entry.abort.abort();
+      }
+    }
+    return matched;
   }
 
   // pyfltr: allow-comment 画面遷移の要求は対象にしない。Firefoxのclients.getは、読み込み中の画面と閉じた画面を区別しない。
@@ -646,7 +712,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
   }
 
   function innerHeaders(request, referrer, site) {
-    const headers = [...request.headers];
+    const headers = [...request.headers].filter(([name]) => name.toLowerCase() !== REQUEST_ID_HEADER);
     if (referrer) headers.push(["referer", referrer]);
     if (site) headers.push(["sec-fetch-site", site]);
     return headers;
@@ -701,7 +767,10 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
 
   async function respondFromServer(event) {
     const request = event.request;
+    const order = ++requestCount;
+    const pending = trackPendingRead(request, event.clientId, order, null);
     try {
+      if (pending.signal && pending.signal.aborted) throw pending.signal.reason;
       const site = fetchSite(request);
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
       const referrer = await (referrers.get(request) ?? originalReferrer(event));
@@ -713,15 +782,18 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         redirect: request.redirect,
         mode: request.mode,
         clientId: event.clientId,
-        order: ++requestCount,
+        order,
+        requestId: pending.requestId,
       };
-      const response = await toResponse(await exchange(data, true), data);
+      const response = await toResponse(await exchange(data, true, pending.signal), data);
       if (request.mode !== "navigate" || response.body === null) return response;
       const body = await response.arrayBuffer();
       return new Response(body, { status: response.status, headers: response.headers });
     } catch {
       console.warn("pytilpack transport: encrypted request failed");
       return failure(request);
+    } finally {
+      pending.cleanup();
     }
   }
 
@@ -732,7 +804,10 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
     const site = fetchSite(input instanceof Request ? input : request);
     if (!shouldHandle(request)) return fetch(request);
     if (request.signal.aborted) throw request.signal.reason;
+    const order = ++requestCount;
+    const pending = trackPendingRead(request, null, order, request.signal);
     try {
+      if (pending.signal && pending.signal.aborted) throw pending.signal.reason;
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
       const original = init?.referrer === undefined ? await referrers.get(input) : undefined;
       const referrer = original ?? (/^https?:/.test(request.referrer) ? request.referrer : null);
@@ -744,19 +819,31 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         redirect: request.redirect,
         mode: request.mode,
         clientId: null,
-        order: ++requestCount,
+        order,
+        requestId: pending.requestId,
       };
-      return await toResponse(await exchange(data, true, request.signal), data, request.signal);
+      return await toResponse(await exchange(data, true, pending.signal), data, pending.signal);
     } catch (error) {
       if (request.signal.aborted) throw request.signal.reason;
       throw new TypeError(`pytilpack transport: encrypted request failed: ${error}`);
+    } finally {
+      pending.cleanup();
     }
   }
 
   self.pytilpackTransport = Object.freeze({ fetch: transportFetch, setFetchHandler });
 
   self.addEventListener("message", (event) => {
-    if (event.data?.type === RELEASE_READS_MESSAGE) releaseReads(() => true);
+    const data = event.data;
+    if (!data || data.type !== RELEASE_READS_MESSAGE) return;
+    if (data.requestId === undefined) {
+      releaseReads(() => true);
+      return;
+    }
+    if (typeof data.requestId !== "string" || !data.requestId) return;
+    if (!releaseReads((request) => request.requestId === data.requestId)) {
+      rememberReleasedId(data.requestId);
+    }
   });
 
   // pyfltr: allow-comment 画面を離れる時のsendBeaconは、fetchイベントに届く前に消えることがあるため、画面からメッセージで受けて送る。

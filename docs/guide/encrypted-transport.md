@@ -135,6 +135,32 @@ navigator.serviceWorker?.controller?.postMessage({ type: "pytilpack-transport-re
 POSTなどの書き込みは続く。
 打ち切った読み取りは通常の通信失敗と同じ扱いになるため、画面側で失敗を受け取ってから必要な読み取りをやり直す。
 
+### 打ち切った個別の読み取り用の接続を空ける
+
+ブラウザは画面側で`AbortController.abort()`を呼んでもService Workerの上流通信を打ち切らないため、応答の遅い読み取りを打ち切って再送するとHTTP/1.1の接続枠が埋まることがある。
+同じタブのSSEや別のタブの読み取りを中断せずに特定のGETまたはHEADだけを打ち切るには、要求へ`x-pytilpack-transport-request-id`ヘッダーで要求ごとに一意な文字列を付け、打ち切り時に同じ値を`requestId`へ渡す。
+
+```javascript
+const controller = new AbortController();
+const requestId = crypto.randomUUID();
+const response = fetch("/api/items", {
+  headers: { "x-pytilpack-transport-request-id": requestId },
+  signal: controller.signal,
+});
+
+// 打ち切る時
+controller.abort();
+navigator.serviceWorker?.controller?.postMessage({
+  type: "pytilpack-transport-release-reads",
+  requestId,
+});
+```
+
+- 対象は`requestId`が一致するGETとHEADだけである。同じタブのSSEや別のタブの読み取り、POSTなどの更新系は打ち切らない。
+- `x-pytilpack-transport-request-id`ヘッダーはService Workerが暗号化する前に取り除くため、アプリ側へは届かない。
+- `requestId`に空文字や文字列以外の値を渡した場合は何も打ち切らない。`requestId`を省くと、上の「画面に戻った時に読み取り用の接続を空ける」と同じく全タブのGETとHEADを打ち切る。
+- 解放の合図が`fetch`の開始より先にService Workerへ届いた場合も、後続の同じ`requestId`のGETまたはHEADは上流へ送らずに中断する。
+
 ### `ProxyFix`との順序
 
 `EncryptedTransport`で包んだ後に`ProxyFix`で包む（`ProxyFix`を外側にする）。

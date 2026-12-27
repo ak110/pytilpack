@@ -395,6 +395,7 @@ def _make_site(
     @app.route("/search")
     async def search():
         received["search"] = (quart.request.path, quart.request.args.get("q"))
+        received["search_headers"] = {k.lower(): v for k, v in quart.request.headers.items()}
         return f"<p id='search'>{quart.request.args.get('q')}</p>"
 
     @app.route("/api/json", methods=["POST"])
@@ -1136,6 +1137,123 @@ async def test_release_reads_message(engine: str) -> None:
         assert not write.disconnected
         site.recorder.resume = True
         assert await page.evaluate("window.write") == {"count": 1}
+
+
+@pytest.mark.asyncio
+async def test_release_single_read_message(engine: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await _open_established(context, site)
+        other_page = await context.new_page()
+        await other_page.goto(site.base_url + "/")
+        await other_page.wait_for_selector("#title")
+
+        await page.evaluate(
+            """async () => {
+              const response = await fetch("/events?tag=MARK-SSE");
+              window.reader = response.body.getReader();
+              await window.reader.read();
+            }"""
+        )
+        stream = site.recorder.transport_posts()[-1]
+        site.recorder.fault = "stall"
+
+        await page.evaluate(
+            """() => {
+              window.write = fetch("/api/count", {
+                method: "POST",
+                headers: {"x-pytilpack-transport-request-id": "req-target"},
+              }).then(r => r.json());
+            }"""
+        )
+        await _wait_until(lambda: sum(e.stalled for e in site.recorder.transport_posts()) == 1)
+        write = site.recorder.transport_posts()[-1]
+
+        await page.evaluate(
+            """() => {
+              window.otherRead = fetch("/search?q=other", {
+                headers: {"x-pytilpack-transport-request-id": "req-other"},
+              }).then(r => r.text());
+              window.holdRead = fetch("/search?q=hold").then(r => r.text());
+            }"""
+        )
+        await other_page.evaluate("void (window.tab2Read = fetch('/search?q=tab2').then(r => r.text()))")
+        await _wait_until(lambda: sum(e.stalled for e in site.recorder.transport_posts()) == 4)
+        kept_reads = [stream, *site.recorder.transport_posts()[-3:]]
+
+        await page.evaluate(
+            """() => {
+              window.targetController = new AbortController();
+              window.targetRead = fetch("/search?q=target", {
+                headers: {"x-pytilpack-transport-request-id": "req-target"},
+                signal: window.targetController.signal,
+              }).then(
+                () => "fulfilled",
+                (error) => error.name,
+              );
+            }"""
+        )
+        await _wait_until(lambda: sum(e.stalled for e in site.recorder.transport_posts()) == 5)
+        target = site.recorder.transport_posts()[-1]
+
+        site.recorder.fault = None
+        await page.evaluate(
+            """() => {
+              navigator.serviceWorker.controller.postMessage({type: "pytilpack-transport-release-reads", requestId: ""});
+              navigator.serviceWorker.controller.postMessage({type: "pytilpack-transport-release-reads", requestId: null});
+              window.targetController.abort();
+              navigator.serviceWorker.controller.postMessage({
+                type: "pytilpack-transport-release-reads",
+                requestId: "req-target",
+              });
+            }"""
+        )
+        await _wait_until(lambda: target.disconnected)
+        assert await page.evaluate("window.targetRead") == "AbortError"
+        assert not write.disconnected
+        assert all(not read.disconnected for read in kept_reads)
+
+        after_text = await page.evaluate(
+            """async () => {
+              const r = await fetch("/search?q=after", {
+                headers: {"x-pytilpack-transport-request-id": "req-after"},
+              });
+              return r.text();
+            }"""
+        )
+        assert after_text == "<p id='search'>after</p>"
+        assert "x-pytilpack-transport-request-id" not in site.received["search_headers"]
+
+        site.recorder.resume = True
+        assert await page.evaluate("window.write") == {"count": 1}
+        assert await page.evaluate("window.otherRead") == "<p id='search'>other</p>"
+        assert await page.evaluate("window.holdRead") == "<p id='search'>hold</p>"
+        assert await other_page.evaluate("window.tab2Read") == "<p id='search'>tab2</p>"
+
+        site.sse_continue.set()
+        next_chunk = await page.evaluate("window.reader.read().then(({value}) => new TextDecoder().decode(value))")
+        assert "MARK-SSE" in next_chunk
+
+        site.recorder.resume = False
+        site.recorder.fault = "stall"
+        before_early = len(site.recorder.transport_posts())
+        early_status = await page.evaluate(
+            """async () => {
+              navigator.serviceWorker.controller.postMessage({
+                type: "pytilpack-transport-release-reads",
+                requestId: "req-early",
+              });
+              await fetch("/health");
+              return fetch("/search?q=early", {
+                headers: {"x-pytilpack-transport-request-id": "req-early"},
+              }).then(
+                () => "fulfilled",
+                () => "rejected",
+              );
+            }"""
+        )
+        assert early_status == "rejected"
+        assert len(site.recorder.transport_posts()) == before_early
 
 
 @pytest.mark.asyncio
