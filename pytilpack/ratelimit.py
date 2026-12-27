@@ -12,6 +12,8 @@ class RateLimiter:
         self._max_tokens = max(1.0, rate)
         self._tokens = self._max_tokens
         self._refill_rate = rate / per
+        if self._refill_rate == 0:
+            raise ValueError(f"補充速度がゼロになるため、rateを増やすかperを減らす: rate={rate}, per={per}")
         self._last_refill = time.monotonic()
         self._lock = asyncio.Lock()
 
