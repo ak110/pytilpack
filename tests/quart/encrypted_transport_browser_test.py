@@ -305,6 +305,20 @@ const transportActions = {
       return {error: error.name, elapsed: Date.now() - started};
     }
   },
+  async abortBody() {
+    const controller = new AbortController();
+    const response = await self.pytilpackTransport.fetch(transportUrl("events?tag=MARK-SWT-SSE"), {signal: controller.signal});
+    const reader = response.body.getReader();
+    const first = await reader.read();
+    controller.abort();
+    let error = null;
+    try {
+      await reader.read();
+    } catch (e) {
+      error = e.name;
+    }
+    return {chunk: new TextDecoder().decode(first.value), error};
+  },
 };
 self.addEventListener("message", (event) => {
   if (!event.data || event.data.type !== "test-transport-fetch" || !event.ports[0]) return;
@@ -338,6 +352,20 @@ self.pytilpackTransport.setFetchHandler((event) => {
 _FORWARD_NAVIGATION_SCRIPT = """
 self.pytilpackTransport.setFetchHandler((event) => {
   if (event.request.mode === "navigate") return self.pytilpackTransport.fetch(event.request);
+});
+"""
+
+
+_RELEASE_EDGE_SCRIPT = """
+self.pytilpackTransport.setFetchHandler((event) => {
+  const url = new URL(event.request.url);
+  if (url.pathname === "/forward") return self.pytilpackTransport.fetch(event.request);
+  if (url.pathname === "/handler-error") throw new Error("handler boom");
+});
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "test-ping" && event.ports[0]) {
+    event.ports[0].postMessage("pong");
+  }
 });
 """
 
@@ -1199,11 +1227,12 @@ async def test_release_single_read_message(engine: str) -> None:
         site.recorder.fault = None
         await page.evaluate(
             """() => {
-              navigator.serviceWorker.controller.postMessage({type: "pytilpack-transport-release-reads", requestId: ""});
-              navigator.serviceWorker.controller.postMessage({type: "pytilpack-transport-release-reads", requestId: null});
+              navigator.serviceWorker.controller.postMessage({type: "pytilpack-transport-release-read"});
+              navigator.serviceWorker.controller.postMessage({type: "pytilpack-transport-release-read", requestId: ""});
+              navigator.serviceWorker.controller.postMessage({type: "pytilpack-transport-release-read", requestId: null});
               window.targetController.abort();
               navigator.serviceWorker.controller.postMessage({
-                type: "pytilpack-transport-release-reads",
+                type: "pytilpack-transport-release-read",
                 requestId: "req-target",
               });
             }"""
@@ -1234,26 +1263,125 @@ async def test_release_single_read_message(engine: str) -> None:
         next_chunk = await page.evaluate("window.reader.read().then(({value}) => new TextDecoder().decode(value))")
         assert "MARK-SSE" in next_chunk
 
+
+@pytest.mark.asyncio
+async def test_release_read_handler_redirect_and_early(engine: str) -> None:
+    site = _make_site(service_worker_script=_RELEASE_EDGE_SCRIPT, exclude_paths=[*_EXCLUDE_WITH_FAVICON, "/outside-slow"])
+    outside_started = threading.Event()
+    outside_cancelled = threading.Event()
+    outside_release = threading.Event()
+
+    @site.app.route("/forward")
+    async def forward_route():
+        return f"<p id='forward'>{quart.request.args.get('q')}</p>"
+
+    @site.app.route("/handler-error")
+    async def handler_error_route():
+        return "<p id='fallback'>ok</p>"
+
+    @site.app.route("/redirect-outside")
+    async def redirect_outside():
+        return quart.redirect("/outside-slow", 302)
+
+    @site.app.route("/outside-slow")
+    async def outside_slow():
+        if not outside_release.is_set():
+            outside_started.set()
+            try:
+                while not outside_release.is_set():
+                    await asyncio.sleep(0.05)
+            except asyncio.CancelledError:
+                outside_cancelled.set()
+                raise
+        return "<p id='outside'>done</p>"
+
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await _open_established(context, site)
+
+        site.recorder.fault = "stall"
+        before_single = len(site.recorder.transport_posts())
+        await page.evaluate(
+            """() => {
+              window.fwdSingle = fetch("/forward?q=single", {
+                headers: {"x-pytilpack-transport-request-id": "req-fwd"},
+              }).then(() => "fulfilled", () => "rejected");
+            }"""
+        )
+        await _wait_until(lambda: len(site.recorder.transport_posts()) == before_single + 1)
+        await _wait_until(lambda: site.recorder.transport_posts()[-1].stalled)
+        fwd_single = site.recorder.transport_posts()[-1]
+        await page.evaluate(
+            "navigator.serviceWorker.controller.postMessage({type: 'pytilpack-transport-release-read', requestId: 'req-fwd'})"
+        )
+        await _wait_until(lambda: fwd_single.disconnected)
+        assert await page.evaluate("window.fwdSingle") == "rejected"
+        assert len(site.recorder.transport_posts()) == before_single + 1
+
+        before_all = len(site.recorder.transport_posts())
+        await page.evaluate("void (window.fwdAll = fetch('/forward?q=all').then(() => 'fulfilled', () => 'rejected'))")
+        await _wait_until(lambda: len(site.recorder.transport_posts()) == before_all + 1)
+        await _wait_until(lambda: site.recorder.transport_posts()[-1].stalled)
+        fwd_all = site.recorder.transport_posts()[-1]
+        await page.evaluate("navigator.serviceWorker.controller.postMessage({type: 'pytilpack-transport-release-reads'})")
+        await _wait_until(lambda: fwd_all.disconnected)
+        assert await page.evaluate("window.fwdAll") == "rejected"
+        assert len(site.recorder.transport_posts()) == before_all + 1
+
+        site.recorder.fault = None
+        fallback_text = await page.evaluate("fetch('/handler-error').then(r => r.text())")
+        assert fallback_text == "<p id='fallback'>ok</p>"
+
+        await page.evaluate(
+            """() => {
+              window.redirTarget = fetch("/redirect-outside", {
+                headers: {"x-pytilpack-transport-request-id": "req-redir"},
+              }).then(() => "fulfilled", () => "rejected");
+            }"""
+        )
+        await _wait_until(outside_started.is_set)
+        await page.evaluate(
+            "navigator.serviceWorker.controller.postMessage({type: 'pytilpack-transport-release-read', requestId: 'req-redir'})"
+        )
+        await _wait_until(outside_cancelled.is_set)
+        assert await page.evaluate("window.redirTarget") == "rejected"
+
+        outside_release.set()
+        assert await page.evaluate("fetch('/redirect-outside').then(r => r.text())") == "<p id='outside'>done</p>"
+
         site.recorder.resume = False
         site.recorder.fault = "stall"
         before_early = len(site.recorder.transport_posts())
         early_status = await page.evaluate(
             """async () => {
               navigator.serviceWorker.controller.postMessage({
-                type: "pytilpack-transport-release-reads",
+                type: "pytilpack-transport-release-read",
                 requestId: "req-early",
               });
-              await fetch("/health");
+              await new Promise((resolve) => {
+                const channel = new MessageChannel();
+                channel.port1.onmessage = () => resolve();
+                navigator.serviceWorker.controller.postMessage({type: "test-ping"}, [channel.port2]);
+              });
               return fetch("/search?q=early", {
                 headers: {"x-pytilpack-transport-request-id": "req-early"},
-              }).then(
-                () => "fulfilled",
-                () => "rejected",
-              );
+              }).then(() => "fulfilled", () => "rejected");
             }"""
         )
         assert early_status == "rejected"
         assert len(site.recorder.transport_posts()) == before_early
+
+
+@pytest.mark.asyncio
+async def test_transport_fetch_abort_during_body() -> None:
+    site = _make_site(service_worker_script=_TRANSPORT_FETCH_SCRIPT, exclude_paths=_EXCLUDE_WITH_FAVICON)
+    async with _serve(site), _browser() as context:
+        page = await _open_established(context, site)
+        await _wait_worker_activated(page)
+        result = await _transport_fetch_in_worker(page, "abortBody")
+        assert "MARK-SWT-SSE" in result["chunk"]
+        assert result["error"] is not None
+        stream = site.recorder.transport_posts()[-1]
+        await _wait_until(lambda: stream.disconnected)
 
 
 @pytest.mark.asyncio

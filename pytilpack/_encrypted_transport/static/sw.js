@@ -9,9 +9,11 @@
   const ABORT_MESSAGE = "pytilpack-transport-abort";
   const SEND_MESSAGE = "pytilpack-transport-send";
   const RELEASE_READS_MESSAGE = "pytilpack-transport-release-reads";
+  const RELEASE_READ_MESSAGE = "pytilpack-transport-release-read";
   const REQUEST_ID_HEADER = "x-pytilpack-transport-request-id";
   const RELEASED_ID_TTL = 30000;
   const RELEASED_ID_LIMIT = 100;
+  const RELEASED = Symbol("pytilpack-transport-released");
   const REFERRER_POLICY = "strict-origin";
   const KEM_P256 = 0x0010;
   const KDF_HKDF_SHA256 = 0x0001;
@@ -337,6 +339,7 @@
   const inflight = new Set();
   const pendingReads = new Set();
   const releasedIds = new Map();
+  const releasedRequests = new WeakSet();
   let requestCount = 0;
 
   const isRead = (request) => request.method === "GET" || request.method === "HEAD";
@@ -369,24 +372,19 @@
     return true;
   }
 
-  function trackPendingRead(request, clientId, order, signal) {
-    if (!isRead(request)) return { requestId: null, signal, cleanup: () => {} };
-    const requestId = readRequestId(request);
-    const abort = new AbortController();
-    const onAbort = () => abort.abort(signal.reason);
-    if (signal) {
-      if (signal.aborted) abort.abort(signal.reason);
-      else signal.addEventListener("abort", onAbort);
-    }
-    if (requestId && consumeReleasedId(requestId)) abort.abort();
-    const entry = { request: { clientId, order, requestId }, abort };
+  function trackPendingRead(method, clientId, order, requestId, signal) {
+    if (!isRead({ method })) return { requestId: null, signal, released: () => false, cleanup: () => {} };
+    const releaseAbort = new AbortController();
+    if (requestId && consumeReleasedId(requestId)) releaseAbort.abort(RELEASED);
+    const entry = { request: { method, clientId, order, requestId }, abort: releaseAbort };
     pendingReads.add(entry);
+    const combined = signal ? AbortSignal.any([signal, releaseAbort.signal]) : releaseAbort.signal;
     return {
       requestId,
-      signal: abort.signal,
+      signal: combined,
+      released: () => releaseAbort.signal.aborted,
       cleanup() {
         pendingReads.delete(entry);
-        if (signal) signal.removeEventListener("abort", onAbort);
       },
     };
   }
@@ -397,13 +395,13 @@
     for (const entry of [...inflight]) {
       if (isRead(entry.request) && matches(entry.request)) {
         matched = true;
-        entry.abort.abort();
+        entry.abort.abort(RELEASED);
       }
     }
     for (const entry of [...pendingReads]) {
       if (matches(entry.request)) {
         matched = true;
-        entry.abort.abort();
+        entry.abort.abort(RELEASED);
       }
     }
     return matched;
@@ -593,9 +591,18 @@
     };
     event.waitUntil(
       (async () => {
+        const order = ++requestCount;
+        data.request.order = order;
+        const pending = trackPendingRead(
+          data.request.method,
+          data.request.clientId ?? null,
+          order,
+          data.request.requestId ?? null,
+          abort.signal,
+        );
         try {
-          data.request.order = ++requestCount;
-          const response = await exchange(data.request, false, abort.signal);
+          if (pending.signal && pending.signal.aborted) throw pending.signal.reason;
+          const response = await exchange(data.request, false, pending.signal);
           if (response.passthrough) {
             port.postMessage({ passthrough: response.passthrough, init: response.init });
             return;
@@ -610,6 +617,8 @@
           await finished;
         } catch (error) {
           port.postMessage({ error: String(error) });
+        } finally {
+          pending.cleanup();
         }
       })(),
     );
@@ -756,7 +765,9 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         referrers.set(request, originalReferrer(event));
         const response = await fetchHandler(event);
         if (response) return response;
+        if (releasedRequests.has(request)) return failure(request);
       } catch (error) {
+        if (releasedRequests.has(request) || Boolean(error && error[RELEASED])) return failure(request);
         console.error("pytilpack transport: fetch handler failed", error);
         // pyfltr: allow-comment 登録された処理が送信した後に失敗した場合があるため、更新系の要求は送り直さない。
         if (!isRead(request)) return failure(request);
@@ -768,7 +779,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
   async function respondFromServer(event) {
     const request = event.request;
     const order = ++requestCount;
-    const pending = trackPendingRead(request, event.clientId, order, null);
+    const pending = trackPendingRead(request.method, event.clientId, order, readRequestId(request), null);
     try {
       if (pending.signal && pending.signal.aborted) throw pending.signal.reason;
       const site = fetchSite(request);
@@ -785,7 +796,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         order,
         requestId: pending.requestId,
       };
-      const response = await toResponse(await exchange(data, true, pending.signal), data);
+      const response = await toResponse(await exchange(data, true, pending.signal), data, pending.signal);
       if (request.mode !== "navigate" || response.body === null) return response;
       const body = await response.arrayBuffer();
       return new Response(body, { status: response.status, headers: response.headers });
@@ -805,7 +816,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
     if (!shouldHandle(request)) return fetch(request);
     if (request.signal.aborted) throw request.signal.reason;
     const order = ++requestCount;
-    const pending = trackPendingRead(request, null, order, request.signal);
+    const pending = trackPendingRead(request.method, null, order, readRequestId(request), request.signal);
     try {
       if (pending.signal && pending.signal.aborted) throw pending.signal.reason;
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
@@ -824,6 +835,12 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
       };
       return await toResponse(await exchange(data, true, pending.signal), data, pending.signal);
     } catch (error) {
+      if (pending.released()) {
+        if (input instanceof Request) releasedRequests.add(input);
+        const releasedError = new TypeError(`pytilpack transport: encrypted request failed: ${error}`);
+        releasedError[RELEASED] = true;
+        throw releasedError;
+      }
       if (request.signal.aborted) throw request.signal.reason;
       throw new TypeError(`pytilpack transport: encrypted request failed: ${error}`);
     } finally {
@@ -835,11 +852,12 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
 
   self.addEventListener("message", (event) => {
     const data = event.data;
-    if (!data || data.type !== RELEASE_READS_MESSAGE) return;
-    if (data.requestId === undefined) {
+    if (!data) return;
+    if (data.type === RELEASE_READS_MESSAGE) {
       releaseReads(() => true);
       return;
     }
+    if (data.type !== RELEASE_READ_MESSAGE) return;
     if (typeof data.requestId !== "string" || !data.requestId) return;
     if (!releaseReads((request) => request.requestId === data.requestId)) {
       rememberReleasedId(data.requestId);
