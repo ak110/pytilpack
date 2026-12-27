@@ -101,6 +101,9 @@ class _LoopEngines:
             self._unbound.pair = None
         return pair
 
+    def restore_unbound(self, pair: _EngineAndSessionmaker) -> None:
+        self._unbound.pair = pair
+
     def current_engine(self) -> sqlalchemy.ext.asyncio.AsyncEngine | None:
         loop = _running_loop()
         if loop is not None:
@@ -161,6 +164,10 @@ def _copy_connect_listeners(
     for listener in source_dispatch.connect.listeners:
         if listener not in default_listeners and not getattr(listener, "__module__", "").startswith("sqlalchemy."):
             sqlalchemy.event.listen(target.sync_engine, "connect", listener)
+
+
+class _RunnerClosedError(Exception):
+    pass
 
 
 class _MemoryRunner:
@@ -248,7 +255,11 @@ class _MemoryRunner:
                 with contextlib.suppress(RuntimeError):
                     self._runner.get_loop().call_soon_threadsafe(task.cancel)
 
-        self._queue.put(_job)
+        with self._lock:
+            if self._closed or self._closing:
+                coro.close()
+                raise _RunnerClosedError
+            self._queue.put(_job)
         try:
             while not done.wait(timeout=0.1):
                 pass
@@ -516,18 +527,11 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
             and cls._memory_runners_lock is not None
             and cls._engines is not None
         ):
-            runner: _MemoryRunner | None = getattr(cls._memory_runner_local, "runner", None)
-            created = runner is None or runner.is_closed()
-            if created:
-                runner = _MemoryRunner()
-                cls._memory_runner_local.runner = runner
-                with cls._memory_runners_lock:
-                    cls._memory_runners.append(runner)
-            assert runner is not None
-            unbound_pair = cls._engines.take_unbound() if created else None
-            caller_engine = cls._engines.current_engine() if created and unbound_pair is None else None
 
-            async def memory_wrapper() -> R:
+            async def memory_wrapper(
+                unbound_pair: _EngineAndSessionmaker | None,
+                caller_engine: sqlalchemy.ext.asyncio.AsyncEngine | None,
+            ) -> R:
                 assert cls._engines is not None
                 if unbound_pair is not None:
                     cls._engines.bind_to_running_loop(unbound_pair)
@@ -536,7 +540,22 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
                 async with cls.session_scope():
                     return await func(*args, **kwargs)
 
-            return runner.run(memory_wrapper())
+            while True:
+                runner: _MemoryRunner | None = getattr(cls._memory_runner_local, "runner", None)
+                created = runner is None or runner.is_closed()
+                if created:
+                    runner = _MemoryRunner()
+                    cls._memory_runner_local.runner = runner
+                    with cls._memory_runners_lock:
+                        cls._memory_runners.append(runner)
+                assert runner is not None
+                unbound_pair = cls._engines.take_unbound() if created else None
+                caller_engine = cls._engines.current_engine() if created and unbound_pair is None else None
+                try:
+                    return runner.run(memory_wrapper(unbound_pair, caller_engine))
+                except _RunnerClosedError:
+                    if unbound_pair is not None:
+                        cls._engines.restore_unbound(unbound_pair)
 
         async def wrapper() -> R:
             try:

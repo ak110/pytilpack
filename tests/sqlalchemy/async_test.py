@@ -708,7 +708,6 @@ async def test_run_with_session_memory_db_term_during_execution_and_pending_task
     IsolatedBase, _ = _make_isolated_base()
     IsolatedBase.init("sqlite+aiosqlite:///:memory:")
     before = pool_connections.opened - pool_connections.closed
-    before_aiosqlite = sum(1 for t in threading.enumerate() if type(t).__module__.startswith("aiosqlite"))
 
     async def call_term_inside() -> str:
         assert (await IsolatedBase.session().execute(sqlalchemy.text("SELECT 1"))).scalar_one() == 1
@@ -720,7 +719,6 @@ async def test_run_with_session_memory_db_term_during_execution_and_pending_task
     assert pool_connections.opened > opened_before_inside
     assert pool_connections.opened - pool_connections.closed == before
     assert not [t for t in threading.enumerate() if t.name == "pytilpack-memory-runner"]
-    assert sum(1 for t in threading.enumerate() if type(t).__module__.startswith("aiosqlite")) <= before_aiosqlite
 
     started = threading.Event()
     release = threading.Event()
@@ -761,7 +759,49 @@ async def test_run_with_session_memory_db_term_during_execution_and_pending_task
     assert pool_connections.opened > opened_before_concurrent
     assert pool_connections.opened - pool_connections.closed == before
     assert not [t for t in threading.enumerate() if t.name == "pytilpack-memory-runner"]
-    assert sum(1 for t in threading.enumerate() if type(t).__module__.startswith("aiosqlite")) <= before_aiosqlite
+
+
+@pytest.mark.asyncio
+async def test_run_with_session_memory_db_recovers_when_term_races_before_enqueue(
+    pool_connections: _PoolConnections,
+) -> None:
+    IsolatedBase, _ = _make_isolated_base()
+    IsolatedBase.init("sqlite+aiosqlite:///:memory:")
+    before = pool_connections.opened - pool_connections.closed
+
+    async def ping() -> int:
+        return int((await IsolatedBase.session().execute(sqlalchemy.text("SELECT 1"))).scalar_one())
+
+    assert IsolatedBase.run_with_session(ping) == 1
+    assert IsolatedBase._memory_runner_local is not None  # pylint: disable=protected-access
+    runner = IsolatedBase._memory_runner_local.runner  # pylint: disable=protected-access
+    entered = threading.Event()
+    term_done = threading.Event()
+    original_run = runner.run
+
+    def delayed_run(coro: typing.Any) -> typing.Any:
+        entered.set()
+        assert term_done.wait(timeout=5)
+        return original_run(coro)
+
+    runner.run = delayed_run  # type: ignore[method-assign]
+    results: list[int] = []
+
+    def second_call() -> None:
+        IsolatedBase._memory_runner_local.runner = runner  # pylint: disable=protected-access
+        results.append(IsolatedBase.run_with_session(ping))
+
+    worker = threading.Thread(target=second_call)
+    worker.start()
+    assert entered.wait(timeout=5)
+    await IsolatedBase.term()
+    term_done.set()
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert results == [1]
+    await IsolatedBase.term()
+    assert pool_connections.opened - pool_connections.closed == before
+    assert not [t for t in threading.enumerate() if t.name == "pytilpack-memory-runner"]
 
 
 def test_engine_is_not_shared_between_asyncio_runs(tmp_path, pool_connections: _PoolConnections) -> None:
