@@ -78,6 +78,8 @@ def test_describe_autoincrement() -> None:
         item_id = sqlalchemy.Column(sqlalchemy.Integer, primary_key=True, autoincrement=True)
 
     description = pytilpack.sqlalchemy.describe(Base)
+    for model in (Code, Pair, Item):
+        assert pytilpack.sqlalchemy.describe_table(Base.metadata.tables[model.__tablename__], model) in description
     rows = [line.split("|") for line in description.splitlines() if line.startswith("|")]
     assert {row[1].strip(): row[6].strip() for row in rows if row[1].strip() != "Field"} == {
         "code": "",
