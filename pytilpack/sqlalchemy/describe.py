@@ -56,6 +56,7 @@ def describe_table(
         class_field_comments = {}
 
     headers = ["Field", "Type", "Null", "Key", "Default", "Extra", "Comment"]
+    autoincrement_column = table.autoincrement_column
     rows = []
     for column in table.columns:
         key = ""
@@ -66,9 +67,7 @@ def describe_table(
         elif column.index:
             key = "MUL"
 
-        extra = ""
-        if column.autoincrement and column.primary_key:
-            extra = "auto_increment"
+        extra = "auto_increment" if column is autoincrement_column else ""
 
         default_value = (
             column.default.arg

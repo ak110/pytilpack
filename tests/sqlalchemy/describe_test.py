@@ -57,3 +57,32 @@ def test_describe(base: type[sqlalchemy.orm.DeclarativeBase], synchronous: bool)
             + "\n"
         )
     assert pytilpack.sqlalchemy.describe(base) == expected
+
+
+def test_describe_autoincrement() -> None:
+    class Base(sqlalchemy.orm.DeclarativeBase):
+        pass
+
+    class Code(Base):
+        __tablename__ = "code"
+        code = sqlalchemy.Column(sqlalchemy.String(12), primary_key=True)
+
+    class Pair(Base):
+        __tablename__ = "pair"
+        left_id = sqlalchemy.Column(sqlalchemy.Integer, primary_key=True)
+        right_id = sqlalchemy.Column(sqlalchemy.Integer, primary_key=True)
+
+    class Item(Base):
+        __tablename__ = "item"
+        group_id = sqlalchemy.Column(sqlalchemy.Integer, primary_key=True)
+        item_id = sqlalchemy.Column(sqlalchemy.Integer, primary_key=True, autoincrement=True)
+
+    description = pytilpack.sqlalchemy.describe(Base)
+    rows = [line.split("|") for line in description.splitlines() if line.startswith("|")]
+    assert {row[1].strip(): row[6].strip() for row in rows if row[1].strip() != "Field"} == {
+        "code": "",
+        "left_id": "",
+        "right_id": "",
+        "group_id": "",
+        "item_id": "auto_increment",
+    }
