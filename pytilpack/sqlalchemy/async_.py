@@ -126,13 +126,7 @@ class _MemoryRunner:
     # pyfltr: allow-comment メモリーDBの内容を同じスレッドの連続するrun_with_sessionで保つため、専用スレッドとループを保持する。
     def __init__(self) -> None:
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        self._runner = self._pool.submit(self._open).result()
-
-    @staticmethod
-    def _open() -> asyncio.Runner:
-        runner = asyncio.Runner()
-        runner.__enter__()
-        return runner
+        self._runner = self._pool.submit(asyncio.Runner).result()
 
     def run[T](self, coro: typing.Coroutine[typing.Any, typing.Any, T]) -> T:
         ctx = contextvars.copy_context()
