@@ -298,7 +298,7 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
     _engines: _LoopEngines | None = None
 
     _memory_runner_local: threading.local | None = None
-    _memory_runners_lock: threading.Lock | None = None
+    _memory_runners_lock: "threading.Lock | None" = None
     _memory_runners: list[_MemoryRunner] | None = None
 
     session_var: contextvars.ContextVar[sqlalchemy.ext.asyncio.AsyncSession] = contextvars.ContextVar("session_var")

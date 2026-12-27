@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import sys
 import types
 import typing
 
@@ -379,9 +380,16 @@ async def test_retry_forward_ref_annotation() -> None:
     def f(x: "_LaterType") -> "_LaterType":
         return x
 
-    @pytilpack.functools.retry(max_retries=1, initial_delay=0)
-    async def f_async(x: _LaterType) -> _LaterType:  # noqa: F821  # type: ignore[name-defined]  # ty: ignore[unresolved-reference]
-        return x
+    if sys.version_info >= (3, 14):
+
+        @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+        async def f_async(x: _LaterType) -> _LaterType:  # noqa: F821  # type: ignore[name-defined]  # ty: ignore[unresolved-reference]
+            return x
+    else:
+
+        @pytilpack.functools.retry(max_retries=1, initial_delay=0)
+        async def f_async(x: "_LaterType") -> "_LaterType":
+            return x
 
     class _LaterType:
         pass
