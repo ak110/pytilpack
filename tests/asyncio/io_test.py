@@ -70,8 +70,8 @@ async def test_missing_reference(tmp_path: pathlib.Path, name: str, text: str, s
     if name.startswith("read_json"):
         options["object_hook"] = lambda _: reference.read_text(encoding="utf-8")
     else:
-
-        class Loader(yaml.SafeLoader):
+        # pyfltr: allow-comment: SafeLoaderの祖先数はPyYAMLが決める。タグの登録をこの試験に限るため継承する
+        class Loader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
             pass
 
         Loader.add_constructor("!include", lambda _loader, _node: reference.read_text(encoding="utf-8"))
