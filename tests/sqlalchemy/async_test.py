@@ -708,14 +708,19 @@ async def test_run_with_session_memory_db_term_during_execution_and_pending_task
     IsolatedBase, _ = _make_isolated_base()
     IsolatedBase.init("sqlite+aiosqlite:///:memory:")
     before = pool_connections.opened - pool_connections.closed
+    before_aiosqlite = sum(1 for t in threading.enumerate() if type(t).__module__.startswith("aiosqlite"))
 
     async def call_term_inside() -> str:
+        assert (await IsolatedBase.session().execute(sqlalchemy.text("SELECT 1"))).scalar_one() == 1
         await IsolatedBase.term()
         return "ok"
 
+    opened_before_inside = pool_connections.opened
     assert IsolatedBase.run_with_session(call_term_inside) == "ok"
+    assert pool_connections.opened > opened_before_inside
     assert pool_connections.opened - pool_connections.closed == before
     assert not [t for t in threading.enumerate() if t.name == "pytilpack-memory-runner"]
+    assert sum(1 for t in threading.enumerate() if type(t).__module__.startswith("aiosqlite")) <= before_aiosqlite
 
     started = threading.Event()
     release = threading.Event()
@@ -723,6 +728,8 @@ async def test_run_with_session_memory_db_term_during_execution_and_pending_task
     bg_tasks: list[asyncio.Task[None]] = []
 
     async def run_and_spawn() -> str:
+        assert (await IsolatedBase.session().execute(sqlalchemy.text("SELECT 1"))).scalar_one() == 1
+
         async def bg() -> None:
             try:
                 await asyncio.sleep(10)
@@ -736,11 +743,13 @@ async def test_run_with_session_memory_db_term_during_execution_and_pending_task
             await asyncio.sleep(0.01)
         return "done"
 
+    opened_before_concurrent = pool_connections.opened
     results: list[str] = []
     worker = threading.Thread(target=lambda: results.append(IsolatedBase.run_with_session(run_and_spawn)))
     worker.start()
     assert started.wait(timeout=5)
     term_task = asyncio.create_task(IsolatedBase.term())
+    await asyncio.sleep(0.05)
     release.set()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -749,8 +758,10 @@ async def test_run_with_session_memory_db_term_during_execution_and_pending_task
     assert results == ["done"]
     assert bg_cleaned.is_set()
     assert not [w for w in caught if "Task was destroyed" in str(w.message)]
+    assert pool_connections.opened > opened_before_concurrent
     assert pool_connections.opened - pool_connections.closed == before
     assert not [t for t in threading.enumerate() if t.name == "pytilpack-memory-runner"]
+    assert sum(1 for t in threading.enumerate() if type(t).__module__.startswith("aiosqlite")) <= before_aiosqlite
 
 
 def test_engine_is_not_shared_between_asyncio_runs(tmp_path, pool_connections: _PoolConnections) -> None:

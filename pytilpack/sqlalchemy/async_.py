@@ -171,7 +171,8 @@ class _MemoryRunner:
         self._ready = threading.Event()
         self._runner: asyncio.Runner | None = None
         self._closed = False
-        self._close_after_run = False
+        self._closing = False
+        self._close_after_run: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, None]] | None = None
         self._thread = threading.Thread(target=self._serve, name="pytilpack-memory-runner", daemon=True)
         self._thread.start()
         self._ready.wait()
@@ -186,9 +187,13 @@ class _MemoryRunner:
                     break
                 job()
                 with self._lock:
-                    if self._close_after_run:
+                    cleanup = self._close_after_run
+                    if cleanup is not None:
+                        self._close_after_run = None
                         self._closed = True
-                        break
+                if cleanup is not None:
+                    runner.run(cleanup())
+                    break
         with self._lock:
             self._closed = True
 
@@ -197,11 +202,12 @@ class _MemoryRunner:
 
     def is_closed(self) -> bool:
         with self._lock:
-            return self._closed or self._close_after_run
+            return self._closed or self._closing
 
-    def schedule_close_after_run(self) -> None:
+    def schedule_close_after_run(self, cleanup: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, None]]) -> None:
         with self._lock:
-            self._close_after_run = True
+            self._closing = True
+            self._close_after_run = cleanup
 
     def run[T](self, coro: typing.Coroutine[typing.Any, typing.Any, T]) -> T:
         ctx = contextvars.copy_context()
@@ -259,21 +265,19 @@ class _MemoryRunner:
 
     def close(self, cleanup: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, None]]) -> None:
         if self.is_current_thread():
-            self.schedule_close_after_run()
-            return
-        with self._lock:
-            already_closed = self._closed or self._close_after_run
-            self._close_after_run = True
-        if already_closed:
-            self._thread.join()
+            self.schedule_close_after_run(cleanup)
             return
 
         def _cleanup_job() -> None:
             assert self._runner is not None
             self._runner.run(cleanup())
 
-        self._queue.put(_cleanup_job)
-        self._queue.put(None)
+        with self._lock:
+            already_closing = self._closed or self._closing
+            if not already_closing:
+                self._closing = True
+                self._queue.put(_cleanup_job)
+                self._queue.put(None)
         self._thread.join()
 
 
@@ -342,7 +346,7 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
                 cls._memory_runners.clear()
             for runner in runners:
                 if runner.is_current_thread():
-                    runner.schedule_close_after_run()
+                    runner.schedule_close_after_run(cls._dispose_current_loop_engines)
                 else:
                     await asyncio.to_thread(runner.close, cls._dispose_current_loop_engines)
         await cls._dispose_current_loop_engines()
