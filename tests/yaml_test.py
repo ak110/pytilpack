@@ -1,6 +1,7 @@
 import io
 import pathlib
 
+import pytest
 import yaml
 
 import pytilpack.yaml
@@ -8,6 +9,8 @@ import pytilpack.yaml
 
 def test_load_not_exist(tmp_path: pathlib.Path) -> None:
     assert pytilpack.yaml.load(tmp_path / "not_exist.yaml") == {}
+    with pytest.raises(FileNotFoundError):
+        pytilpack.yaml.load(tmp_path / "not_exist.yaml", strict=True)
 
 
 def test_load_save(tmp_path: pathlib.Path) -> None:
@@ -28,6 +31,8 @@ def test_load_save(tmp_path: pathlib.Path) -> None:
 def test_load_all_not_exist(tmp_path: pathlib.Path) -> None:
     # pylint: disable=use-implicit-booleaness-not-comparison
     assert pytilpack.yaml.load_all(tmp_path / "not_exist.yaml") == []
+    with pytest.raises(FileNotFoundError):
+        pytilpack.yaml.load_all(tmp_path / "not_exist.yaml", strict=True)
 
 
 def test_load_all_save_all(tmp_path: pathlib.Path) -> None:
