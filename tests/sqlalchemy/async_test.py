@@ -646,7 +646,6 @@ finally:
     asyncio.run(B.term())
     print("CLOSED", flush=True)
 """
-    start_time = time.monotonic()
     with subprocess.Popen(
         [sys.executable, "-c", script],
         stdout=subprocess.PIPE,
@@ -656,6 +655,7 @@ finally:
         assert proc.stdout is not None
         ready = proc.stdout.readline().strip()
         assert ready == "READY"
+        start_time = time.monotonic()
         proc.send_signal(signal.SIGINT)
         out, err = proc.communicate(timeout=10)
         assert proc.returncode == 0, err
