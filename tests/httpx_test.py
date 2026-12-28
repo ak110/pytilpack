@@ -1,3 +1,4 @@
+import http.cookiejar
 import io
 import json
 import types
@@ -456,17 +457,31 @@ async def test_retry_non_replayable_and_seekable_bodies(waits: list[float], mode
 
 @pytest.mark.parametrize("mode", ["request", "stream", "send", "direct"])
 @pytest.mark.parametrize("via", ["headers", "cookies"])
+@pytest.mark.parametrize(
+    ("set_cookie", "expected"),
+    [
+        ("s=1; Path=/", "s=1; auth=x"),
+        ("auth=1; Path=/other", "auth=x"),
+        ("auth=1; Path=/api; Max-Age=abc", "auth=x"),
+        ("auth=; Max-Age=0; Path=/other", "auth=x"),
+        ("auth=1; Path=/api", "auth=1"),
+        ("auth=; Max-Age=0; Path=/api", ""),
+        ("auth=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/", ""),
+    ],
+)
 @pytest.mark.asyncio
-async def test_retry_preserves_request_cookies_with_set_cookie(waits: list[float], mode: str, via: str) -> None:
+async def test_retry_request_cookies_with_set_cookie(
+    waits: list[float], mode: str, via: str, set_cookie: str, expected: str
+) -> None:
     seen: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         seen.append(request.headers.get("cookie", ""))
         if len(seen) == 1:
-            return httpx.Response(429, headers={"Retry-After": "0", "Set-Cookie": "s=1; Path=/"})
+            return httpx.Response(429, headers={"Retry-After": "0", "Set-Cookie": set_cookie})
         return httpx.Response(200)
 
-    url = "https://example.com/auth"
+    url = "https://example.com/api"
     kwargs: dict[str, typing.Any] = {"headers": {"Cookie": "auth=x"}} if via == "headers" else {"cookies": {"auth": "x"}}
     if mode == "direct":
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
@@ -485,10 +500,61 @@ async def test_retry_preserves_request_cookies_with_set_cookie(waits: list[float
                 status = response.status_code
 
     assert status == 200
-    assert len(seen) == 2
-    assert "auth=x" in seen[0]
-    assert "auth=x" in seen[1]
-    assert "s=1" in seen[1]
+    assert seen == ["auth=x", expected]
+    assert waits == pytest.approx([0.0])
+
+
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize(
+    ("set_cookie", "blocked", "expected"),
+    [
+        ("b=1; Path=/api", False, "b=1; a=x"),
+        ("a=; Max-Age=0; Path=/api", False, "b=x"),
+        ("a=1; Path=/api", True, "b=x; a=x"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_retry_multiple_cookie_headers(direct: bool, set_cookie: str, blocked: bool, expected: str) -> None:
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append("; ".join(request.headers.get_list("cookie")))
+        if len(seen) == 1:
+            return httpx.Response(429, headers={"Retry-After": "0", "Set-Cookie": set_cookie})
+        return httpx.Response(200)
+
+    url = "https://example.com/api"
+    headers = [("Cookie", "b=x"), ("Cookie", "a=x")]
+    client_type = httpx.AsyncClient if direct else pytilpack.httpx.RetryAsyncClient
+    async with client_type(transport=httpx.MockTransport(respond)) as client:
+        if blocked:
+            client.cookies.jar.set_policy(http.cookiejar.DefaultCookiePolicy(blocked_domains=["example.com"]))
+        if direct:
+            await pytilpack.httpx.arequest_with_retry(client, "GET", url, headers=headers)
+        else:
+            await client.get(url, headers=headers)
+    assert seen == ["b=x; a=x", expected]
+
+
+@pytest.mark.asyncio
+async def test_retry_cookie_scope_after_redirect(waits: list[float]) -> None:
+    seen: list[str | None] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("cookie"))
+        if len(seen) == 1:
+            return httpx.Response(302, headers={"Location": "/other/login", "Set-Cookie": "s=1; Path=/api"})
+        if len(seen) == 2:
+            return httpx.Response(429, headers={"Retry-After": "0", "Set-Cookie": "auth=; Max-Age=0"})
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond), follow_redirects=True) as client:
+        client.cookies.set("auth", "default", domain="example.com")
+        response = await pytilpack.httpx.arequest_with_retry(
+            client, "GET", "https://example.com/api", headers={"Cookie": "auth=x"}
+        )
+    assert response.status_code == 200
+    assert seen == ["auth=x", "auth=default", "s=1; auth=x"]
     assert waits == pytest.approx([0.0])
 
 

@@ -2,6 +2,7 @@ __lazy_modules__ = [
     "asyncio",
     "contextvars",
     "dataclasses",
+    "http.cookiejar",
     "httpx",
     "httpx._multipart",
     "logging",
@@ -13,6 +14,7 @@ __lazy_modules__ = [
 import asyncio
 import contextvars
 import dataclasses
+import http.cookiejar
 import logging
 import typing
 
@@ -147,12 +149,11 @@ async def _retry_loop(
         if retry_after is None:
             backoff.advance()
         logger.info("arequest_with_retry: HTTP 429 (retry %d/%d)", attempt, settings.max_retries)
-        set_cookie_headers = [value for r in (*resp.history, resp) for value in r.headers.get_list("set-cookie")]
-        updated_cookie_names = {header.partition("=")[0].strip() for header in set_cookie_headers if "=" in header}
+        updated_cookie_names = _updated_cookie_names(resp, snapshot, cookies)
         await resp.aclose()
         await asyncio.sleep(wait)
-        replay = _copy_request(snapshot, body, cookies, bool(set_cookie_headers), updated_cookie_names)
-        if set_cookie_headers:
+        replay = _copy_request(snapshot, body, cookies, updated_cookie_names)
+        if updated_cookie_names:
             snapshot = _RequestSnapshot(snapshot.method, snapshot.url, httpx.Headers(replay.headers), snapshot.extensions)
         resp = await send_replay(replay)
         attempt += 1
@@ -198,39 +199,56 @@ async def _read_replay_body(request: httpx.Request) -> bytes | None:
     return None
 
 
-def _merge_cookie_header(
-    existing_cookie: str | None,
-    client_cookie: str | None,
-    updated_cookie_names: set[str],
-) -> str | None:
-    if not existing_cookie:
-        return client_cookie
-    drop_names = set(updated_cookie_names)
-    if client_cookie:
-        drop_names.update(part.partition("=")[0].strip() for part in client_cookie.split(";") if "=" in part)
-    kept = [
-        part.strip() for part in existing_cookie.split(";") if part.strip() and part.partition("=")[0].strip() not in drop_names
-    ]
-    parts = [part for part in (client_cookie, *kept) if part]
-    return "; ".join(parts) if parts else None
+def _updated_cookie_names(response: httpx.Response, snapshot: _RequestSnapshot, cookies: httpx.Cookies) -> set[str]:
+    changes_without_expiry = httpx.Cookies(http.cookiejar.CookieJar(policy=vars(cookies.jar)["_policy"]))
+    for item in (*response.history, response):
+        headers = []
+        for name, value in item.headers.raw:
+            if name.lower() == b"set-cookie":
+                pair, *attrs = value.split(b";")
+                scope = [attr for attr in attrs if not _is_expiry_attribute(attr)]
+                headers.append((name, b";".join([pair, *scope])))
+        if headers:
+            changes_without_expiry.extract_cookies(httpx.Response(item.status_code, headers=headers, request=item.request))
+    if not changes_without_expiry:
+        return set()
+    probe = httpx.Request(snapshot.method, snapshot.url)
+    changes_without_expiry.set_cookie_header(probe)
+    return {part.partition("=")[0].strip() for part in _cookie_parts(probe.headers)}
+
+
+def _is_expiry_attribute(attr: bytes) -> bool:
+    name, _, value = attr.partition(b"=")
+    name = name.strip().lower()
+    if name == b"max-age":
+        try:
+            int(value)
+        except ValueError:
+            return False
+        return True
+    return name == b"expires"
+
+
+def _cookie_parts(headers: httpx.Headers) -> list[str]:
+    return [part.strip() for line in headers.get_list("cookie") for part in line.split(";") if part.strip()]
 
 
 def _copy_request(
     snapshot: _RequestSnapshot,
     body: bytes,
     cookies: httpx.Cookies,
-    update_cookies: bool,
     updated_cookie_names: set[str],
 ) -> httpx.Request:
     headers = httpx.Headers(snapshot.headers)
     headers.pop("transfer-encoding", None)
-    if update_cookies:
-        existing_cookie = headers.pop("cookie", None)
+    if updated_cookie_names:
         probe = httpx.Request(snapshot.method, snapshot.url)
         cookies.set_cookie_header(probe)
-        merged = _merge_cookie_header(existing_cookie, probe.headers.get("cookie"), updated_cookie_names)
-        if merged is not None:
-            headers["cookie"] = merged
+        updated = [part for part in _cookie_parts(probe.headers) if part.partition("=")[0].strip() in updated_cookie_names]
+        kept = [part for part in _cookie_parts(headers) if part.partition("=")[0].strip() not in updated_cookie_names]
+        headers.pop("cookie", None)
+        if updated or kept:
+            headers["cookie"] = "; ".join(updated + kept)
     return httpx.Request(
         snapshot.method,
         snapshot.url,
