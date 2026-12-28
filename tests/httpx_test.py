@@ -1,6 +1,7 @@
 import http.cookiejar
 import io
 import json
+import time
 import types
 import typing
 
@@ -345,15 +346,24 @@ async def test_retry_async_client_stream_and_send(waits: list[float], mode: str,
 
 @pytest.mark.parametrize("mode", ["request", "stream", "send", "direct"])
 @pytest.mark.asyncio
-async def test_retry_propagates_set_cookie_from_429(waits: list[float], mode: str) -> None:
+async def test_retry_propagates_set_cookie_from_429(waits: list[float], mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + sum(waits))
     seen_cookies: list[str | None] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         seen_cookies.append(request.headers.get("cookie"))
         if len(seen_cookies) == 1:
-            return httpx.Response(429, headers={"Retry-After": "0", "Set-Cookie": "session=abc; Path=/"})
+            return httpx.Response(
+                429,
+                headers=[
+                    ("Retry-After", "0"),
+                    ("Set-Cookie", "session=abc; Path=/"),
+                    ("Set-Cookie", "sid=1; Max-Age=1; Path=/"),
+                ],
+            )
         if len(seen_cookies) == 2:
-            return httpx.Response(429, headers={"Retry-After": "0"})
+            return httpx.Response(429, headers={"Retry-After": "2"})
         return httpx.Response(200, content=b"done")
 
     url = "https://example.com/items"
@@ -374,8 +384,8 @@ async def test_retry_propagates_set_cookie_from_429(waits: list[float], mode: st
                 status = response.status_code
 
     assert status == 200
-    assert seen_cookies == [None, "session=abc", "session=abc"]
-    assert waits == pytest.approx([0.0, 0.0])
+    assert seen_cookies == [None, "session=abc; sid=1", "session=abc"]
+    assert waits == pytest.approx([0.0, 2.0])
 
 
 class _OneShotAsyncIter:

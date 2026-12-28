@@ -134,6 +134,7 @@ async def _retry_loop(
     resp = await send_first()
     attempt = 1
     snapshot = initial_snapshot
+    updated_cookie_names: set[str] = set()
     body: bytes | None = None
     while resp.status_code == 429 and attempt < settings.max_retries:
         if body is None:
@@ -149,12 +150,10 @@ async def _retry_loop(
         if retry_after is None:
             backoff.advance()
         logger.info("arequest_with_retry: HTTP 429 (retry %d/%d)", attempt, settings.max_retries)
-        updated_cookie_names = _updated_cookie_names(resp, snapshot, cookies)
+        updated_cookie_names.update(_updated_cookie_names(resp, snapshot, cookies))
         await resp.aclose()
         await asyncio.sleep(wait)
         replay = _copy_request(snapshot, body, cookies, updated_cookie_names)
-        if updated_cookie_names:
-            snapshot = _RequestSnapshot(snapshot.method, snapshot.url, httpx.Headers(replay.headers), snapshot.extensions)
         resp = await send_replay(replay)
         attempt += 1
     return resp
