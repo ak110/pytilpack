@@ -650,14 +650,18 @@ finally:
         [sys.executable, "-c", script],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
     ) as proc:
-        assert proc.stdout is not None
-        ready = proc.stdout.readline().strip()
-        assert ready == "READY"
-        start_time = time.monotonic()
-        proc.send_signal(signal.SIGINT)
-        out, err = proc.communicate(timeout=10)
+        try:
+            assert proc.stdout is not None
+            ready = proc.stdout.readline().strip()
+            assert ready == "READY"
+            start_time = time.monotonic()
+            proc.send_signal(signal.SIGINT)
+            out, err = proc.communicate(timeout=10)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
         assert proc.returncode == 0, err
     elapsed = time.monotonic() - start_time
     lines = out.splitlines()
