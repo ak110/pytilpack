@@ -11,6 +11,13 @@ def test_paginator_basic() -> None:
     assert paginator.pages == 4
     assert paginator.has_prev is False
     assert paginator.has_next is True
+    assert paginator.next_num == 2
+    with pytest.raises(RuntimeError):
+        paginator.next()
+    second = pytilpack.paginator.Paginator(page=2, per_page=3, items=[4, 5, 6], total=10)
+    assert second.prev_num == 1
+    with pytest.raises(RuntimeError):
+        second.prev()
 
 
 def test_paginator_invalid_page() -> None:

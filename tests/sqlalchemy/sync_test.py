@@ -243,8 +243,15 @@ def test_paginate() -> None:
         assert paginator.pages == 4
         assert paginator.has_next is True
         assert paginator.has_prev is False
+        first = paginator
+        with pytest.raises(ValueError):
+            first.prev()
 
         paginator = Test1.paginate(query, page=2, per_page=3)
+        forward = first.next()
+        backward = paginator.prev()
+        assert (forward.page, forward.items) == (paginator.page, paginator.items)
+        assert (backward.page, backward.items) == (first.page, first.items)
         assert paginator.page == 2
         assert [item.unique_id for item in paginator.items] == [f"paginate_test_{i}" for i in range(4, 7)]
         assert paginator.has_next is True
@@ -255,6 +262,30 @@ def test_paginate() -> None:
         assert [item.unique_id for item in paginator.items] == ["paginate_test_10"]
         assert paginator.has_next is False
         assert paginator.has_prev is True
+        with pytest.raises(ValueError):
+            paginator.next()
+
+        size = sqlalchemy.select(sqlalchemy.func.count()).select_from(Test1).scalar_subquery()  # pylint: disable=not-callable
+        for bounded in (
+            query.limit(1),
+            query.offset(8),
+            query.offset(2).limit(5),
+            query.limit(0),
+            query.offset(size - 12).limit(5),
+        ):
+            expected = Test1.scalars(bounded)
+            for number in range(1, 4):
+                result = Test1.paginate(bounded, page=number, per_page=3)
+                assert result.total_items == len(expected)
+                assert result.items == expected[(number - 1) * 3 : number * 3]
+
+        rows = Test1.paginate(query.offset(2).limit(5), page=1, per_page=3, scalar=False)
+        last = rows.next()
+        assert last.items == Test1.all(query.offset(5).limit(2))
+
+        ids = sqlalchemy.select(Test1.id)
+        combined = ids.union_all(ids).order_by(Test1.id).offset(-1).limit(5)
+        assert Test1.paginate(combined, page=2, per_page=3).items == Test1.scalars(combined)[3:]
 
         with pytest.raises(ValueError):
             Test1.paginate(query, page=0, per_page=3)
@@ -359,6 +390,25 @@ async def test_async_methods() -> None:
         assert paginator.total_items == 5
         assert [item.unique_id for item in paginator.items] == names[:3]
         assert paginator.pages == 2
+        with pytest.raises(RuntimeError):
+            paginator.next()
+        size = sqlalchemy.select(sqlalchemy.func.count()).select_from(Test3).scalar_subquery()  # pylint: disable=not-callable
+        for bounded in (query.limit(1), query.offset(3), query.offset(1).limit(3), query.offset(size - 7).limit(3)):
+            expected = [item.unique_id for item in await Test3.ascalars(bounded)]
+            for number in range(1, 4):
+                result_page = await Test3.apaginate(bounded, page=number, per_page=2)
+                assert result_page.total_items == len(expected)
+                assert [item.unique_id for item in result_page.items] == expected[(number - 1) * 2 : number * 2]
+
+        forward = await paginator.anext()
+        direct = await Test3.apaginate(query, page=2, per_page=3)
+        assert forward.page == direct.page
+        assert [item.unique_id for item in forward.items] == [item.unique_id for item in direct.items]
+        with pytest.raises(RuntimeError):
+            forward.prev()
+        backward = await forward.aprev()
+        assert backward.page == paginator.page
+        assert [item.unique_id for item in backward.items] == names[:3]
 
 
 def _make_isolated_base(url: str, **kwargs: typing.Any) -> typing.Any:

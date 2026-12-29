@@ -88,7 +88,9 @@ class _UniqueIDMixin:
 
 
 def _count_query(query: sqlalchemy.Select | sqlalchemy.CompoundSelect) -> sqlalchemy.Select:
-    return sqlalchemy.select(sqlalchemy.func.count()).select_from(query.order_by(None).subquery())  # pylint: disable=not-callable
+    if not query._has_row_limiting_clause:  # pylint: disable=protected-access
+        query = query.order_by(None)
+    return sqlalchemy.select(sqlalchemy.func.count()).select_from(query.subquery())  # pylint: disable=not-callable
 
 
 def _id_filter(model: type, id_: str | int, unique: bool = False):
@@ -113,12 +115,26 @@ def _require_instance[T](instance: T | None, model: type, id_: int) -> T:
     return instance
 
 
-def _page_query[T: sqlalchemy.Select | sqlalchemy.CompoundSelect](query: T, page: int, per_page: int) -> T:
+def _page_start(page: int, per_page: int) -> int:
     if page <= 0:
         raise ValueError(f"ページ番号は1以上でなければなりません: page={page}")
     if per_page <= 0:
         raise ValueError(f"1ページあたりのアイテム数は1以上でなければなりません: per_page={per_page}")
-    return typing.cast(T, query.offset((page - 1) * per_page).limit(per_page))
+    return (page - 1) * per_page
+
+
+def _page_query(
+    query: sqlalchemy.Select | sqlalchemy.CompoundSelect, start: int, per_page: int, total: int
+) -> sqlalchemy.Select | sqlalchemy.CompoundSelect:
+    if start >= total:
+        return query.limit(0)
+    offset = query._offset_clause  # pylint: disable=protected-access
+    if isinstance(offset, sqlalchemy.BindParameter) and isinstance(offset.value, int):
+        if offset.value < 0:
+            query = query.offset(None)
+    elif offset is not None:
+        query = query.offset(sqlalchemy.case((offset < 0, 0), else_=offset))
+    return query.slice(start, min(total, start + per_page))
 
 
 class _ReprMixin:

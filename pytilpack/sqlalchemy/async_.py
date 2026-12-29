@@ -39,6 +39,7 @@ from pytilpack.sqlalchemy._base import (
     _engine_kwargs,
     _id_filter,
     _page_query,
+    _page_start,
     _query_options,
     _QueryMixin,
     _ReprMixin,
@@ -513,11 +514,14 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
         per_page: int,
         scalar: bool = True,
     ) -> pytilpack.paginator.Paginator:
-        page_query = _page_query(query, page, per_page)
+        start = _page_start(page, per_page)
         total = await cls.count(query)
+        page_query = _page_query(query, start, per_page, total)
         items = await (cls.scalars(page_query) if scalar else cls.all(page_query))
+        result = pytilpack.paginator.Paginator(page=page, per_page=per_page, items=items, total=total)
         # pylint: disable=protected-access
-        return pytilpack.paginator.Paginator(page=page, per_page=per_page, items=items, total=total)
+        result._aload_page = lambda number: cls.paginate(query, number, per_page, scalar)
+        return result
 
     @classmethod
     def run_with_session[**P, R](cls, func: typing.Callable[P, typing.Awaitable[R]], *args: P.args, **kwargs: P.kwargs) -> R:

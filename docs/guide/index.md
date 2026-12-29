@@ -247,7 +247,10 @@ APIの詳細は[ソースコード](https://github.com/ak110/pytilpack/tree/mast
 - `pytilpack.importlib`
 - `pytilpack.logging`
 - `pytilpack.modelcheck`: 並行処理の全ての実行順序（`ThreadExplorer`）と状態遷移の全ての到達状態（`explore_states`）を、実際のコードを呼んで確かめる補助。対象のコードは共有資源への1手順の直前で`step()`、ロックの獲得で`acquire()`か`lock()`を呼ぶ。手順の実行後に`report_write(False)`で書込が無かったと報告すると、その手順を読取として扱って順序を減らす。巻き戻し先で選び直した手順の独立性を報告前の予定の操作で判定するには、`ThreadExplorer(backtrack_by="planned")`を指定する。`StepTimeoutError`を受けたら、時間切れした主体が差し替えた関数などへまだ触れうるため、同じプロセスで確認を続けずにプロセスを終えるか、隔離したプロセスで実行する
-- `pytilpack.paginator`: ページネーション関連
+- `pytilpack.paginator`: 次のページがあるかは`page.has_next`、前のページがあるかは`page.has_prev`で確認する。
+  SQLAlchemyの同期版の`paginate()`では、同じセッション内で`page = page.next()`または`page = page.prev()`と書いて移動先のページを受け取る。
+  非同期版の`paginate()`と`apaginate()`では、次へ進むときは`page = await page.anext()`、前に戻るときは`page = await page.aprev()`と書く。
+  現在の行だけを渡して作った`Paginator`では移動先の行を取得できないため、次のページがあれば`page.next_num`、前のページがあれば`page.prev_num`でページ番号を参照する
 - `pytilpack.pytest`
 - `pytilpack.python`
 - `pytilpack.random`: 疑似乱数関連

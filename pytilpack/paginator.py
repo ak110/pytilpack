@@ -15,6 +15,8 @@ class Paginator[T]:
         self.per_page = per_page
         self.items = items
         self.total_items = total
+        self._load_page: typing.Callable[[int], typing.Self] | None = None
+        self._aload_page: typing.Callable[[int], typing.Awaitable[typing.Self]] | None = None
 
     @property
     def pages(self) -> int:
@@ -41,22 +43,34 @@ class Paginator[T]:
     def next(self) -> typing.Self:
         if not self.has_next:
             raise ValueError("No next page. Check has_next before calling next().")
-        return self.__class__(
-            page=self.next_num,
-            per_page=self.per_page,
-            items=self.items,
-            total=self.total_items,
-        )
+        return self._move(self.next_num)
 
     def prev(self) -> typing.Self:
         if not self.has_prev:
             raise ValueError("No previous page. Check has_prev before calling prev().")
-        return self.__class__(
-            page=self.prev_num,
-            per_page=self.per_page,
-            items=self.items,
-            total=self.total_items,
-        )
+        return self._move(self.prev_num)
+
+    def _move(self, page: int) -> typing.Self:
+        if self._load_page is None:
+            if self._aload_page is not None:
+                raise RuntimeError("非同期のページ移動にはawait page.anext()またはawait page.aprev()を使う")
+            raise RuntimeError("移動先の行を取得できません。next_numまたはprev_numでページ番号を参照する")
+        return self._load_page(page)
+
+    async def anext(self) -> typing.Self:
+        if not self.has_next:
+            raise ValueError("No next page. Check has_next before calling anext().")
+        return await self._amove(self.next_num)
+
+    async def aprev(self) -> typing.Self:
+        if not self.has_prev:
+            raise ValueError("No previous page. Check has_prev before calling aprev().")
+        return await self._amove(self.prev_num)
+
+    async def _amove(self, page: int) -> typing.Self:
+        if self._aload_page is None:
+            raise RuntimeError("非同期のページ移動には非同期版のpaginate()またはapaginate()を使う")
+        return await self._aload_page(page)
 
     def iter_pages(
         self,

@@ -211,8 +211,19 @@ async def test_paginate() -> None:
         assert paginator.pages == 4
         assert paginator.has_next is True
         assert paginator.has_prev is False
+        first = paginator
+        with pytest.raises(ValueError):
+            await first.aprev()
 
         paginator = await Test1.paginate(query, page=2, per_page=3)
+        forward = await first.anext()
+        backward = await paginator.aprev()
+        assert (forward.page, forward.items) == (paginator.page, paginator.items)
+        assert (backward.page, backward.items) == (first.page, first.items)
+        with pytest.raises(RuntimeError):
+            first.next()
+        with pytest.raises(RuntimeError):
+            paginator.prev()
         assert paginator.page == 2
         assert [item.unique_id for item in paginator.items] == [f"paginate_test_{i}" for i in range(4, 7)]
         assert paginator.has_next is True
@@ -223,6 +234,26 @@ async def test_paginate() -> None:
         assert [item.unique_id for item in paginator.items] == ["paginate_test_10"]
         assert paginator.has_next is False
         assert paginator.has_prev is True
+        with pytest.raises(ValueError):
+            await paginator.anext()
+
+        size = sqlalchemy.select(sqlalchemy.func.count()).select_from(Test1).scalar_subquery()  # pylint: disable=not-callable
+        for bounded in (
+            query.limit(1),
+            query.offset(8),
+            query.offset(2).limit(5),
+            query.limit(0),
+            query.offset(size - 12).limit(5),
+        ):
+            expected = await Test1.scalars(bounded)
+            for number in range(1, 4):
+                result = await Test1.paginate(bounded, page=number, per_page=3)
+                assert result.total_items == len(expected)
+                assert result.items == expected[(number - 1) * 3 : number * 3]
+
+        rows = await Test1.paginate(query.offset(2).limit(5), page=1, per_page=3, scalar=False)
+        last = await rows.anext()
+        assert last.items == await Test1.all(query.offset(5).limit(2))
 
         with pytest.raises(ValueError):
             await Test1.paginate(query, page=0, per_page=3)

@@ -35,6 +35,7 @@ from pytilpack.sqlalchemy._base import (
     _engine_kwargs,
     _id_filter,
     _page_query,
+    _page_start,
     _query_options,
     _QueryMixin,
     _ReprMixin,
@@ -100,7 +101,11 @@ class SyncAsyncBridgeMixin:
         scalar: bool = True,
     ) -> pytilpack.paginator.Paginator:
         sync_cls = typing.cast("type[SyncMixin]", cls)
-        return await run_sync_with_session(sync_cls.paginate.__func__)(sync_cls, query, page, per_page, scalar)  # type: ignore[attr-defined]
+        result = await run_sync_with_session(sync_cls.paginate.__func__)(sync_cls, query, page, per_page, scalar)  # type: ignore[attr-defined]
+        # pylint: disable=protected-access
+        result._load_page = None
+        result._aload_page = lambda number: cls.apaginate(query, number, per_page, scalar)
+        return result
 
 
 class SyncMixin(_QueryMixin, _ReprMixin, _ToDictMixin, SyncAsyncBridgeMixin):
@@ -269,11 +274,14 @@ class SyncMixin(_QueryMixin, _ReprMixin, _ToDictMixin, SyncAsyncBridgeMixin):
         per_page: int,
         scalar: bool = True,
     ) -> pytilpack.paginator.Paginator:
-        page_query = _page_query(query, page, per_page)
+        start = _page_start(page, per_page)
         total = cls.count(query)
+        page_query = _page_query(query, start, per_page, total)
         items = cls.scalars(page_query) if scalar else cls.all(page_query)
+        result = pytilpack.paginator.Paginator(page=page, per_page=per_page, items=items, total=total)
         # pylint: disable=protected-access
-        return pytilpack.paginator.Paginator(page=page, per_page=per_page, items=items, total=total)
+        result._load_page = lambda number: cls.paginate(query, number, per_page, scalar)
+        return result
 
     @classmethod
     def commit(cls) -> None:
