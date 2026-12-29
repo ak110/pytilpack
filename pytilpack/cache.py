@@ -12,10 +12,14 @@ class CacheEntry[T]:
     loader: typing.Callable[[pathlib.Path], T]
 
 
+def _cache_key(path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+    return path, path.absolute()
+
+
 class CachedFileLoader[T]:
     def __init__(self, loader: typing.Callable[[pathlib.Path], T] | None = None) -> None:
         self._loader = loader
-        self._cache: dict[pathlib.Path, CacheEntry[T]] = {}
+        self._cache: dict[tuple[pathlib.Path, pathlib.Path], CacheEntry[T]] = {}
 
     def load(
         self,
@@ -32,17 +36,18 @@ class CachedFileLoader[T]:
         stats = path.stat()
         current_mtime = stats.st_mtime
 
-        if cache_entry := self._cache.get(path):
+        key = _cache_key(path)
+        if cache_entry := self._cache.get(key):
             if cache_entry.mtime == current_mtime and cache_entry.loader is effective_loader:
                 return cache_entry.data
-            self.remove(path)
+            self._cache.pop(key, None)
 
         data = effective_loader(path)
-        self._cache[path] = CacheEntry(current_mtime, data, effective_loader)
+        self._cache[key] = CacheEntry(current_mtime, data, effective_loader)
         return data
 
     def clear(self) -> None:
         self._cache.clear()
 
     def remove(self, path: pathlib.Path) -> None:
-        self._cache.pop(path, None)
+        self._cache.pop(_cache_key(path), None)

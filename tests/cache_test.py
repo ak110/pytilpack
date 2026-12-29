@@ -80,6 +80,39 @@ def test_cached_file_loader(
     assert loader_upper.load(test_file, lambda p: p.read_text().lower()) == "updated"
 
 
+def test_cached_file_loader_relative_path(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = pathlib.Path("sample.txt")
+    first, second = tmp_path / "first", tmp_path / "second"
+    for directory in (first, second):
+        directory.mkdir()
+        (directory / path).write_text(directory.name)
+        os.utime(directory / path, (1_700_000_000, 1_700_000_000))
+
+    calls: list[pathlib.Path] = []
+
+    def read(file: pathlib.Path) -> str:
+        calls.append(file)
+        return file.read_text()
+
+    loader = cache.CachedFileLoader(read)
+    monkeypatch.chdir(first)
+    assert loader.load(path) == path.read_text()
+    monkeypatch.chdir(second)
+    assert loader.load(path) == path.read_text()
+    assert loader.load(path) == path.read_text()
+    assert calls == [path, path]
+
+    loader.remove(path)
+    monkeypatch.chdir(first)
+    assert loader.load(path) == path.read_text()
+    assert calls == [path, path]
+    monkeypatch.chdir(second)
+    assert loader.load(path) == path.read_text()
+    assert calls == [path, path, path]
+    assert loader.load(second / path) == path.read_text()
+    assert calls[-1] == second / path
+
+
 def test_cached_file_loader_restores_default_loader(tmp_path: pathlib.Path, counting_loader: CountingLoaderType) -> None:
     loader_func, get_count = counting_loader
     path = tmp_path / "sample.txt"
