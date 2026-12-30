@@ -342,7 +342,7 @@ def truncate_values(
 REDACTED = "[REDACTED]"
 
 _REDACT_HEADER_PATTERN = re.compile(r"(?i)\b((?:proxy-)?authorization)([ \t]*[:=][ \t]*)\S[^\r\n]*")
-_REDACT_NAMED_KEY = r"[\w-]*?(?:api[ _-]?key|token|secret|password)[\w-]*"
+_REDACT_NAMED_KEY = r"(?:[\w-]*api key[\w-]*|(?=[\w-]*?(?:api[_-]?key|token|secret|password))[\w-]+)"
 _REDACT_NAME = rf"(?:(?:proxy-)?authorization|{_REDACT_NAMED_KEY})"
 _REDACT_SPACE = r"(?:\s|\\[nrt])*"
 _REDACT_QUOTES = ('"', "'", r"\"", r"\'")
@@ -375,7 +375,7 @@ _REDACT_QUOTED_HEADER_BARE_PATTERN = re.compile(
 )
 _REDACT_DELIMITERS = r"\s,;&)}\]"
 _REDACT_NAMED_PATTERN = re.compile(
-    rf"""(?i)(?P<head>(?P<key>["']?)\b{_REDACT_NAMED_KEY}(?P=key)[ \t]*[:=][ \t]*)"""
+    rf"""(?i)(?P<head>(?P<key>["']\b|(?<![\w-])){_REDACT_NAMED_KEY}(?P=key)[ \t]*[:=][ \t]*)"""
     rf"""(?!\[{_REDACT_SPACE}b?\\?["'])"""
     r"""|\\\\|\\?["']|[\r\n]"""
 )
