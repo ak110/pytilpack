@@ -129,6 +129,10 @@ import pytilpack.xxx
 重複判定の履歴はプロセス内の全ロガーで共有し、自動では削除しない。
 処理の区切りで履歴をすべて消すには、`pytilpack.logging.clear_exception_history()`を呼ぶ。
 
+`pytilpack.logging.redact_secrets(text)`は、名前に`password`、`token`、`secret`、`api_key`を含む項目などの値を`[REDACTED]`に置き換える。
+`passwd=abc`のように対象外の名前では値が残る。
+JSONを文字列として別のJSONに埋め込む場合、対象は1段までなので、2段以上埋め込むときは最も内側のJSON文字列に先に`redact_secrets`を使う。
+
 `pytilpack.healthcheck.run`はチェックに失敗すると、`pytilpack.healthcheck`に最初の失敗を`WARNING`、重複を抑えている間の同じ失敗を`INFO`で記録する。
 ロガーとハンドラーの両方で`INFO`以上を保存し、チェック名と例外の種類ごとに失敗の合計を数える。
 重複の判定には例外の本文も使うが、ログには残さない。表示が同じでも、原因が同じとは限らない。

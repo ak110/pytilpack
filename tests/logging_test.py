@@ -519,6 +519,11 @@ def test_redact_secrets_multiline() -> None:
         ('secret="a b c" next', 'secret="[REDACTED]" next'),
         ("token: 'x y'", "token: '[REDACTED]'"),
         ("API KEY: abc", "API KEY: [REDACTED]"),
+        ("x-token-api key-id=abc", "x-token-api key-id=[REDACTED]"),
+        ("--x-token-id=abc", "--x-token-id=[REDACTED]"),
+        ("token key=abc", "token key=abc"),
+        pytest.param("a-" * 20000, "[REDACTED]", id="long-hyphenated"),
+        pytest.param("password" * 8000, "[REDACTED]", id="long-repeated-key"),
         ("Api-Key=abc", "Api-Key=[REDACTED]"),
         ("apikey=abc", "apikey=[REDACTED]"),
         ("Password = abc", "Password = [REDACTED]"),
@@ -555,10 +560,86 @@ def test_redact_secrets_multiline() -> None:
         ('{"allow_headers": ["Authorization", "Content-Type"]}', '{"allow_headers": ["Authorization", "Content-Type"]}'),
         ('{"required": ["password", "email"]}', '{"required": ["password", "email"]}'),
         ("token=b'abc' code=E42", "token=b'[REDACTED]' code=E42"),
+        ('{"msg":"password=abc","status":200}', '{"msg":"password=[REDACTED]","status":200}'),
+        ('GET "/x?token=abc" status=200', 'GET "/x?token=[REDACTED]" status=200'),
+        ('{"password": abc"def}', '{"password": [REDACTED]}'),
+        ("'token=abc'def' next", "'token=[REDACTED]' next"),
+        ('message="abc user=x', 'message="abc user=x'),
+        ('Get "/x?token=abc": dial', 'Get "/x?token=[REDACTED]": dial'),
+        (r'{"msg":"password=abc\"!def"}', '{"msg":"password=[REDACTED]"}'),
+        ('<a href="/x?token=abc">link</a>', '<a href="/x?token=[REDACTED]">link</a>'),
+        ('Failed "/x?token=abc". Retrying', 'Failed "/x?token=[REDACTED]". Retrying'),
+        ('GET "/x?token=" status=500 user=5', 'GET "/x?token=" status=500 user=5'),
+        ("'Missing token:' user=5 path=/x", "'Missing token:' user=5 path=/x"),
+        ('{"status":200,"msg":"Enter password:"}', '{"status":200,"msg":"Enter password:"}'),
+        ("input('password: ') failed at line 3", "input('password: ') failed at line 3"),
+        ('{"password": "ab"cd"}', '{"password": "[REDACTED]"}'),
+        ("password='it's' next", "password='[REDACTED]' next"),
+        ('token=b"ab"cd"', 'token=b"[REDACTED]"'),
+        ('"/x?token=abc"が失敗しました status=500', '"/x?token=[REDACTED]"が失敗しました status=500'),
+        ('GET "/x?token="が失敗 status=500', 'GET "/x?token="が失敗 status=500'),
+        ("b'token=abc': dial", "b'token=[REDACTED]': dial"),
+        ("it's bad password='!abc' user=x", "it's bad password='[REDACTED]' user=x"),
+        ("users' password='!abc' user=x", "users' password='[REDACTED]' user=x"),
+        ('token="abc"は無効です status=500 user=5', 'token="[REDACTED]"は無効です status=500 user=5'),
+        ("password='abc'が違います。 user=5 \"x\"", "password='[REDACTED]'が違います。 user=5 \"x\""),
+        ('{"password": "abc"は無効, "user": "x"}', '{"password": "[REDACTED]"は無効, "user": "x"}'),
+        (r"token=\"abc\"は無効", r"token=\"[REDACTED]\"は無効"),
+        ('password="abc"秘密" next', 'password="[REDACTED]" next'),
+        ('login failed." token="/abc+d=" x', 'login failed." token="[REDACTED]" x'),
+        ("it was 'x. password='!abc' y", "it was 'x. password='[REDACTED]' y"),
+        ("it's bad password='!abc def' user=x", "it's bad password='[REDACTED]' user=x"),
+        ("it's bad password=' abc' user=x", "it's bad password='[REDACTED]' user=x"),
+        (r"it's bad password='!a\'b' user=x", "it's bad password='[REDACTED]' user=x"),
+        ('GET "/x?token=": dial "timeout"', 'GET "/x?token=": dial "timeout"'),
+        ('upstream said "bad\nrequest." token="/abc+d=" x', 'upstream said "bad\nrequest." token="[REDACTED]" x'),
+        ('{"msg":"Enter password: ","status":200,"id":5}', '{"msg":"Enter password: ","status":200,"id":5}'),
+        ('raise ValueError(f"Missing token:") from e', 'raise ValueError(f"Missing token:") from e'),
+        ('url = r"{u}?token=" + t', 'url = r"{u}?token=" + t'),
+        ('RB"/x?token=abc": dial', 'RB"/x?token=[REDACTED]": dial'),
+        ('token="abc"|user="x"|status="500" end', 'token="[REDACTED]"|user="x"|status="500" end'),
+        ('{"password":"abc"}{"user":"x"}', '{"password":"[REDACTED]"}{"user":"x"}'),
+        ('<a href="/x?token=abc">"link"</a> end', '<a href="/x?token=[REDACTED]">"link"</a> end'),
     ],
 )
 def test_redact_secrets(text: str, expected: str) -> None:
     assert pytilpack.logging.redact_secrets(text) == expected
+
+
+@pytest.mark.parametrize("value", ["failed", {"status": 500}])
+def test_redact_secrets_json_url_key(value: str | dict[str, int]) -> None:
+    text = json.dumps({"https://x/?token=abc": value, "s": 1}, separators=(",", ":"))
+    assert json.loads(pytilpack.logging.redact_secrets(text)) == {"https://x/?token=[REDACTED]": value, "s": 1}
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ('Get "/x?token=abc": dial', 'Get "/x?token=[REDACTED]": dial'),
+        ('Get "/x?token=" status=1', 'Get "/x?token=" status=1'),
+        ('token="abc"が無効です', 'token="[REDACTED]"が無効です'),
+        ('"/x?token=abc"が失敗', '"/x?token=[REDACTED]"が失敗'),
+        ('GET "/x?token="が失敗', 'GET "/x?token="が失敗'),
+        ('{"msg":"password=abc","status":200}', '{"msg":"password=[REDACTED]","status":200}'),
+    ],
+)
+def test_redact_secrets_quoted_message(message: str, expected: str) -> None:
+    text = json.dumps({"msg": message, "status": 200}, ensure_ascii=False)
+    assert json.loads(pytilpack.logging.redact_secrets(text)) == {"msg": expected, "status": 200}
+
+
+@pytest.mark.parametrize("head", ["password=", "Token: ", '"password": ', "'api-key'="])
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_redact_secrets_value_boundaries(head: str, quote: str) -> None:
+    for value, expected in (
+        ("abc next", "[REDACTED] next"),
+        (f"abc{quote}def next", "[REDACTED] next"),
+        (f"{quote}abc{quote} next", f"{quote}[REDACTED]{quote} next"),
+        (f"{quote}ab{quote}cd{quote} next", f"{quote}[REDACTED]{quote} next"),
+        (f"{quote}abc", f"{quote}[REDACTED]{quote}"),
+        (f"{quote}abc user=x\r\nnext", f"{quote}[REDACTED]{quote}\r\nnext"),
+    ):
+        assert pytilpack.logging.redact_secrets(head + value) == head + expected
 
 
 @pytest.mark.parametrize("depth", [0, 1])
