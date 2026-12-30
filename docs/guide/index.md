@@ -241,7 +241,7 @@ APIの詳細は[ソースコード](https://github.com/ak110/pytilpack/tree/mast
 - `pytilpack.cache`: ファイルキャッシュ関連
 - `pytilpack.fnctl`: Unix専用（`fcntl`を使う）
 - `pytilpack.io`: IO関連のユーティリティ
-- `pytilpack.pathlib`
+- `pytilpack.pathlib`: `rename_noreplace(src, dst)`は同じディレクトリの一時ファイルを改名する。保存先が存在するときは両方を残して`FileExistsError`を送出する。Windowsと、`renameat2`の`RENAME_NOREPLACE`を使えるLinuxで利用できる
 - `pytilpack.zipfile`: ZIPエントリ名復号、Zip Slip検証
 
 ### 開発・テスト支援

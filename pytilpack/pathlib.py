@@ -1,14 +1,46 @@
-__lazy_modules__ = ["dataclasses", "datetime", "fnmatch", "logging", "os", "pathlib", "shutil", "stat", "typing"]
+__lazy_modules__ = [
+    "ctypes",
+    "dataclasses",
+    "datetime",
+    "errno",
+    "fnmatch",
+    "logging",
+    "os",
+    "pathlib",
+    "shutil",
+    "stat",
+    "sys",
+    "typing",
+]
 
+import ctypes
 import dataclasses
 import datetime as dt
+import errno
 import fnmatch
 import logging
 import os
 import pathlib
 import shutil
 import stat
+import sys
 import typing
+
+__all__ = [
+    "GlobError",
+    "GlobResult",
+    "RmtreeResult",
+    "append_bytes",
+    "append_text",
+    "delete_empty_dirs",
+    "delete_file",
+    "delete_old_files",
+    "get_size",
+    "glob_files",
+    "rename_noreplace",
+    "rmtree",
+    "sync",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +98,29 @@ def append_bytes(path: str | pathlib.Path, data: bytes) -> None:
     path = pathlib.Path(path)
     with path.open("ab") as f:
         f.write(data)
+
+
+def rename_noreplace(src: str | pathlib.Path, dst: str | pathlib.Path) -> None:
+    if sys.platform == "win32":
+        os.rename(src, dst)
+        return
+    if sys.platform != "linux":
+        raise OSError(errno.ENOSYS, "rename_noreplace requires Windows or Linux")
+
+    source = os.fsencode(src)
+    target = os.fsencode(dst)
+    if b"\0" in source or b"\0" in target:
+        raise ValueError("embedded null byte in path")
+    try:
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError as exc:
+        raise OSError(errno.ENOSYS, "renameat2 is unavailable") from exc
+    renameat2.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    at_fdcwd = -100
+    noreplace = 1
+    if renameat2(at_fdcwd, source, at_fdcwd, target, noreplace) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), src, None, dst)
 
 
 def delete_file(path: str | pathlib.Path) -> None:

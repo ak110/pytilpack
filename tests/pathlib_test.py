@@ -11,6 +11,35 @@ import pytest
 import pytilpack.pathlib
 
 
+def test_rename_noreplace(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unsupported(*args: typing.Any, **kwargs: typing.Any) -> None:
+        raise OSError("hard links unavailable")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    dst = tmp_path / "保存"
+    src = tmp_path / "temp"
+    src.write_bytes(b"first")
+    pytilpack.pathlib.rename_noreplace(src, dst)
+    assert not src.exists()
+    assert dst.read_bytes() == b"first"
+
+    src.write_bytes(b"second")
+    with pytest.raises(FileExistsError):
+        pytilpack.pathlib.rename_noreplace(str(src), str(dst))
+    assert src.read_bytes() == b"second"
+    assert dst.read_bytes() == b"first"
+
+
+def test_rename_noreplace_null(tmp_path: pathlib.Path) -> None:
+    src = tmp_path / "temp"
+    dst = tmp_path / "out"
+    src.write_bytes(b"data")
+    with pytest.raises(ValueError):
+        pytilpack.pathlib.rename_noreplace(src, str(dst) + "\0suffix")
+    assert src.read_bytes() == b"data"
+    assert not dst.exists()
+
+
 def test_delete_file(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "test.txt"
     path.write_text("test")
