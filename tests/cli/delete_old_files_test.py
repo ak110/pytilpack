@@ -23,9 +23,11 @@ def test_delete_old_files_cli(tmp_path: Path) -> None:
     assert empty.is_dir()
     main(["delete-old-files", str(tmp_path), "--days", "2"])
     assert not empty.exists()
+    main(["delete-old-files", str(tmp_path), "--days=0"])
+    assert not new.exists()
 
 
-@pytest.mark.parametrize("days", ["nan", "inf", "-inf", "1e20", "1000000", "bad"])
+@pytest.mark.parametrize("days", ["-7", "-0.1", "-1e-15", "-1e-400", "nan", "inf", "-inf", "1e20", "1000000", "bad"])
 def test_invalid_days(tmp_path: Path, capsys: pytest.CaptureFixture[str], days: str) -> None:
     old = tmp_path / "old"
     old.touch()

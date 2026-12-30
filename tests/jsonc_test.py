@@ -210,3 +210,14 @@ def test_edit_file_opened_file_keeps_original_on_encode_error(tmp_path: pathlib.
     with path.open(mode, encoding=None if "b" in mode else "ascii") as f, pytest.raises(UnicodeEncodeError):
         pytilpack.jsonc.edit_file(f, {("x",): "日"}, encoding="ascii", errors="strict")
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("literal", ["1.", "-", "01", "1e+", '"a\nb"', r'"\x"'])
+def test_edit_invalid_literal(literal: str) -> None:
+    text = '{"a": ' + literal + ', "b": 2}'
+    with pytest.raises(ValueError):
+        pytilpack.jsonc.edit(text, {("b",): 3})
+    stream = io.StringIO(text)
+    with pytest.raises(ValueError):
+        pytilpack.jsonc.edit_file(stream, {("b",): 3})
+    assert stream.getvalue() == text

@@ -126,6 +126,20 @@ async def test_run_response_time(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_mixed_timezones_and_startup_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = dt.datetime(2024, 1, 15, 12)
+    now = start + dt.timedelta(hours=1)
+    monkeypatch.setattr(pytilpack.healthcheck, "startup_time", start)
+    result = await pytilpack.healthcheck.run([])
+    checked = dt.datetime.fromisoformat(result["checked"])
+    assert result["uptime"] == str(checked - start.astimezone())
+    result = await pytilpack.healthcheck.run([], now=now.astimezone(dt.UTC), start_time=start)
+    assert result["uptime"] == "1:00:00"
+    result = await pytilpack.healthcheck.run([], now=now, start_time=start.astimezone(dt.UTC))
+    assert result["uptime"] == "1:00:00"
+
+
+@pytest.mark.asyncio
 async def test_checked_local_time_and_failure_log(caplog: pytest.LogCaptureFixture) -> None:
     result = await pytilpack.healthcheck.run([])
     assert dt.datetime.fromisoformat(result["checked"]).utcoffset() is not None

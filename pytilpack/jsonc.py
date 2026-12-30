@@ -123,6 +123,7 @@ class _Node:
 class _Parser:
     def __init__(self, text: str) -> None:
         self.text = text
+        self.decoder = json.JSONDecoder()
         self.pos = 0
 
     def parse(self) -> _Node:
@@ -168,9 +169,13 @@ class _Parser:
         if ch == "[":
             return self._parse_array()
         if ch == '"':
-            return self._parse_string()
+            start = self.pos
+            self._parse_string()
+            return _Node("string", start, self.pos)
         if ch == "-" or ch.isdigit():
-            return self._parse_number()
+            start = self.pos
+            _, self.pos = self.decoder.raw_decode(self.text, self.pos)
+            return _Node("number", start, self.pos)
         if self.text.startswith("true", self.pos):
             node = _Node("true", self.pos, self.pos + 4)
             self.pos += 4
@@ -200,8 +205,7 @@ class _Parser:
             if ch == "}":
                 self.pos += 1
                 return _Node("object", start, self.pos, members=members)
-            key_node = self._parse_string()
-            key = json.loads(self.text[key_node.start : key_node.end])
+            key = self._parse_string()
             self._skip_ws()
             if self.pos >= len(self.text) or self.text[self.pos] != ":":
                 raise ValueError(f"expected ':' at offset {self.pos}")
@@ -241,43 +245,16 @@ class _Parser:
                 return _Node("array", start, self.pos, items=items)
             raise ValueError(f"expected ',' or ']' at offset {self.pos}")
 
-    def _parse_string(self) -> _Node:
-        start = self.pos
+    def _parse_string(self) -> str:
         if self.text[self.pos] != '"':
             raise ValueError(f"expected string at offset {self.pos}")
-        self.pos += 1
-        text = self.text
-        n = len(text)
-        while self.pos < n:
-            ch = text[self.pos]
-            if ch == "\\":
-                self.pos += 2
-                continue
-            if ch == '"':
-                self.pos += 1
-                return _Node("string", start, self.pos)
-            self.pos += 1
-        raise ValueError(f"unterminated string starting at offset {start}; close it with '\"'")
-
-    def _parse_number(self) -> _Node:
-        start = self.pos
-        text = self.text
-        n = len(text)
-        if text[self.pos] == "-":
-            self.pos += 1
-        while self.pos < n and text[self.pos].isdigit():
-            self.pos += 1
-        if self.pos < n and text[self.pos] == ".":
-            self.pos += 1
-            while self.pos < n and text[self.pos].isdigit():
-                self.pos += 1
-        if self.pos < n and text[self.pos] in "eE":
-            self.pos += 1
-            if self.pos < n and text[self.pos] in "+-":
-                self.pos += 1
-            while self.pos < n and text[self.pos].isdigit():
-                self.pos += 1
-        return _Node("number", start, self.pos)
+        try:
+            value, self.pos = self.decoder.raw_decode(self.text, self.pos)
+        except json.JSONDecodeError as exc:
+            if exc.msg.startswith("Unterminated string"):
+                raise ValueError(f"unterminated string starting at offset {self.pos}; close it with '\"'") from exc
+            raise
+        return value
 
 
 def _resolve(root: _Node, path: tuple[_PathKey, ...]) -> _Node:

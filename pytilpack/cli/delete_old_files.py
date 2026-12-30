@@ -1,7 +1,8 @@
-__lazy_modules__ = ["argparse", "datetime", "pytilpack.cli", "pytilpack.pathlib"]
+__lazy_modules__ = ["argparse", "datetime", "decimal", "pytilpack.cli", "pytilpack.pathlib"]
 
 import argparse
 import datetime as dt
+import decimal
 
 import pytilpack.cli
 import pytilpack.pathlib
@@ -47,9 +48,11 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 def _cutoff(value: str) -> dt.datetime:
     try:
-        age = dt.timedelta(days=float(value))
-        return dt.datetime.now() - max(dt.timedelta(), age)
-    except (ValueError, OverflowError) as exc:
+        days = float(value)
+        if days < 0 or (days == 0 and decimal.Decimal(value) < 0):
+            raise argparse.ArgumentTypeError("日数には0以上の数値を指定してください（例: --days=7）。")
+        return dt.datetime.now() - dt.timedelta(days=days)
+    except (ValueError, OverflowError, decimal.InvalidOperation) as exc:
         raise argparse.ArgumentTypeError(
             "削除の基準日時を計算できません。有限の数値で、現在からさかのぼれる日数を指定してください（例: --days=7）。"
         ) from exc

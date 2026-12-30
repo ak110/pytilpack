@@ -16,8 +16,7 @@ CheckerEntry = tuple[str, CheckerType]
 
 CheckerEntries = list[CheckerEntry]
 
-_started_at = dt.datetime.now().astimezone()
-startup_time = _started_at.replace(tzinfo=None)
+startup_time = dt.datetime.now()
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +60,14 @@ async def run(
     if dedup_window is None:
         dedup_window = dt.timedelta(days=1)
     if now is None:
-        checked = dt.datetime.now().astimezone()
-        now = checked.replace(tzinfo=None) if start_time is not None and start_time.utcoffset() is None else checked
-    else:
-        checked = now if now.utcoffset() is None else now.astimezone()
+        now = dt.datetime.now().astimezone()
+    checked = now if now.utcoffset() is None else now.astimezone()
     if start_time is None:
-        start_time = startup_time if now.utcoffset() is None else _started_at
+        start_time = startup_time
+    if now.utcoffset() is None and start_time.utcoffset() is None:
+        uptime = now - start_time
+    else:
+        uptime = now.astimezone(dt.UTC) - start_time.astimezone(dt.UTC)
     check_names = [name for name, _ in checks]
     if len(checks) != len(set(check_names)):
         raise AssertionError(f"ヘルスチェック名が重複しています: {check_names}")
@@ -100,7 +101,6 @@ async def run(
     for name, result in done:
         details[name] = result
 
-    uptime = now - start_time
     overall_status: typing.Literal["ok", "fail"] = "ok" if all(v["status"] == "ok" for v in details.values()) else "fail"
 
     result = HealthCheckResult(status=overall_status, checked=str(checked), uptime=str(uptime))

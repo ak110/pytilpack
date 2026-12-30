@@ -354,6 +354,19 @@ async def test_shutdown_while_polling_with_running_job() -> None:
 
 
 @pytest.mark.asyncio
+async def test_shutdown_prevents_restart() -> None:
+    runner = JobRunner()
+    job = EventJob()
+    runner.queue.put(job)
+    runner.shutdown()
+    runner.running = True
+    assert not runner.running
+    await runner.run()
+    assert runner.queue.get_nowait() is job
+    assert job.status == "waiting"
+
+
+@pytest.mark.asyncio
 async def test_shutdown_cancels_job_again() -> None:
     first_cancel = asyncio.Event()
 

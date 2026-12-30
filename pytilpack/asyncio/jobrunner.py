@@ -78,10 +78,7 @@ class JobRunner(metaclass=abc.ABCMeta):
 
     @running.setter
     def running(self, value: bool) -> None:
-        if value:
-            self._phase = _RunnerPhase.POLLING
-        else:
-            self._request_stop(_RunnerPhase.DRAINING)
+        self._set_phase(_RunnerPhase.POLLING if value else _RunnerPhase.DRAINING)
 
     async def run(self) -> None:
         while self.running:
@@ -151,17 +148,17 @@ class JobRunner(metaclass=abc.ABCMeta):
             )
 
     def shutdown(self) -> None:
-        self._request_stop(_RunnerPhase.CANCELING)
+        self._set_phase(_RunnerPhase.CANCELING)
         for task in list(self.tasks):
             task.cancel()
 
     async def graceful_shutdown(self) -> None:
-        self._request_stop(_RunnerPhase.DRAINING)
+        self._set_phase(_RunnerPhase.DRAINING)
         await asyncio.sleep(0)
         if len(self.tasks) > 0:
             await asyncio.gather(*list(self.tasks), return_exceptions=True)
 
-    def _request_stop(self, phase: _RunnerPhase) -> None:
+    def _set_phase(self, phase: _RunnerPhase) -> None:
         if self._phase is _RunnerPhase.CANCELING:
             return
         self._phase = phase
