@@ -358,10 +358,14 @@ _RELAY_WORKER = """
 self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (event) => {
-  const byUrl = new URL(self.location.href).searchParams.has("by-url");
-  event.respondWith(fetch(byUrl ? event.request.url : event.request));
+  const { request } = event;
+  const relays = { "": () => fetch(request), "?url": () => fetch(request.url), "?init": () => fetch(request, { cache: "no-store" }) };
+  event.respondWith(relays[self.location.search]());
 });
 """
+
+
+_RELAYS = ["", "?url", "?init"]
 
 
 _FORWARD_HANDLER_SCRIPT = """
@@ -1732,7 +1736,7 @@ async def test_relayed_navigation_opens_page(engine: str) -> None:
         await page.wait_for_selector("#result")
         assert site.calls["form_post"] == 1
 
-    for query in ("", "?by-url"):
+    for query in _RELAYS:
         site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
         async with _serve(site), _browser(engine=engine) as context:
             page = await _open_with_relay_worker(context, site, "/health", query)
@@ -1743,10 +1747,11 @@ async def test_relayed_navigation_opens_page(engine: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("policy", ["", "no-referrer"])
-async def test_relayed_cross_site_submission_is_blocked(engine: str, policy: str) -> None:
+@pytest.mark.parametrize("query", _RELAYS)
+async def test_relayed_cross_site_submission_is_blocked(engine: str, policy: str, query: str) -> None:
     site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
     async with _serve(site), _foreign_site() as foreign, _browser(engine=engine, locale="en-US") as context:
-        page = await _open_with_relay_worker(context, site, "/health")
+        page = await _open_with_relay_worker(context, site, "/health", query)
         await page.goto(foreign(site.base_url + "/form", policy=policy))
         await page.click("#submit")
         await page.get_by_text("Your submission was not accepted.").wait_for()
@@ -1754,7 +1759,7 @@ async def test_relayed_cross_site_submission_is_blocked(engine: str, policy: str
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("query", ["", "?by-url"])
+@pytest.mark.parametrize("query", _RELAYS)
 async def test_relayed_download_is_not_saved(engine: str, query: str) -> None:
     site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
     _add_file_routes(site)

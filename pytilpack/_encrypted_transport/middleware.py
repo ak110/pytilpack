@@ -494,6 +494,9 @@ def _is_cross_site(scope: Scope) -> bool:
     headers = {name.lower(): value for name, value in scope["headers"]}
     if headers.get(b"origin") == b"null":
         return True
+    # pyfltr: allow-comment Service Workerが要求を作り直して中継すると、別サイトからの画面遷移もSec-Fetch-Siteがsame-originになる。
+    if headers.get(b"sec-fetch-dest") == b"empty" and headers.get(b"sec-fetch-mode") != b"navigate":
+        return True
     site = headers.get(b"sec-fetch-site")
     if site is None:
         return scope["method"] not in ("GET", "HEAD")
