@@ -8,6 +8,8 @@ import typing
 
 import pytilpack.io
 
+__all__ = ["add", "edit", "edit_file", "load", "loads", "remove"]
+
 _PathKey = str | int
 _Path = typing.Sequence[_PathKey]
 
@@ -112,12 +114,73 @@ def edit_file(
 
 
 @dataclasses.dataclass
+class _Member:
+    start: int
+    value: "_Node"
+    comma: int | None
+    previous_comma: int | None
+    duplicate: bool
+
+
+@dataclasses.dataclass
 class _Node:
     kind: str
     start: int
     end: int
-    members: dict[str, "_Node"] | None = None
+    members: dict[str, _Member] | None = None
     items: list["_Node"] | None = None
+
+
+def add(text: str, path: _Path, key: str, value: typing.Any) -> str:
+    parent = _resolve(_Parser(text).parse(), tuple(path))
+    members = parent.members
+    if members is None or not isinstance(key, str):
+        raise TypeError("add requires an object and a string key")
+    if key in members:
+        raise KeyError(key)
+
+    entry = json.dumps({key: value}, ensure_ascii=False, allow_nan=False)[1:-1]
+    close = parent.end - 1
+    prefix = text[:close]
+    last = max(members.values(), key=lambda member: member.start, default=None)
+    if last is not None:
+        if last.comma is None:
+            prefix = text[: last.value.end] + "," + text[last.value.end : close]
+        else:
+            entry += ","
+
+    line = max(prefix.rfind("\n"), prefix.rfind("\r")) + 1
+    if line > parent.start and not prefix[line:].strip():
+        newline = "\r\n" if prefix[:line].endswith("\r\n") else prefix[line - 1]
+        indent = prefix[line:] + "  "
+        if last is not None:
+            before_key = text[: last.start]
+            key_indent = before_key[max(before_key.rfind("\n"), before_key.rfind("\r")) + 1 :]
+            if not key_indent.strip():
+                indent = key_indent
+        return prefix[:line] + indent + entry + newline + prefix[line:] + text[close:]
+    space = " " if members and not prefix[-1].isspace() else ""
+    return prefix + space + entry + text[close:]
+
+
+def remove(text: str, path: _Path, key: str) -> str:
+    members = _resolve(_Parser(text).parse(), tuple(path)).members
+    if members is None or not isinstance(key, str):
+        raise TypeError("remove requires an object and a string key")
+    member = members[key]
+    if member.duplicate:
+        raise ValueError(f"cannot remove ambiguous duplicate key {key!r}")
+    prefix = text[: member.start]
+    suffix = text[member.value.end :]
+    if member.comma is not None:
+        suffix = text[member.value.end : member.comma] + text[member.comma + 1 :]
+    elif member.previous_comma is not None:
+        prefix = text[: member.previous_comma] + text[member.previous_comma + 1 : member.start]
+
+    line = max(prefix.rfind("\n"), prefix.rfind("\r")) + 1
+    if not prefix[line:].strip() and (end := re.match(r"[ \t]*(?:\r\n?|\n)", suffix)):
+        return prefix[:line] + suffix[end.end() :]
+    return prefix + suffix
 
 
 class _Parser:
@@ -196,7 +259,8 @@ class _Parser:
     def _parse_object(self) -> _Node:
         start = self.pos
         self.pos += 1
-        members: dict[str, _Node] = {}
+        members: dict[str, _Member] = {}
+        previous_comma = None
         while True:
             self._skip_ws()
             if self.pos >= len(self.text):
@@ -205,15 +269,18 @@ class _Parser:
             if ch == "}":
                 self.pos += 1
                 return _Node("object", start, self.pos, members=members)
+            key_start = self.pos
             key = self._parse_string()
             self._skip_ws()
             if self.pos >= len(self.text) or self.text[self.pos] != ":":
                 raise ValueError(f"expected ':' at offset {self.pos}")
             self.pos += 1
             value_node = self._parse_value()
-            members[key] = value_node
             self._skip_ws()
-            if self.pos < len(self.text) and self.text[self.pos] == ",":
+            comma = self.pos if self.text.startswith(",", self.pos) else None
+            members[key] = _Member(key_start, value_node, comma, previous_comma, key in members)
+            if comma is not None:
+                previous_comma = comma
                 self.pos += 1
                 continue
             self._skip_ws()
@@ -267,7 +334,7 @@ def _resolve(root: _Node, path: tuple[_PathKey, ...]) -> _Node:
                 raise KeyError(
                     f"path {path[: i + 1]!r} does not exist; specify an existing key (available: {sorted(node.members)!r})"
                 )
-            node = node.members[key]
+            node = node.members[key].value
         elif isinstance(key, int) and not isinstance(key, bool):
             if node.kind != "array" or node.items is None:
                 raise TypeError(f"path {path[: i + 1]!r} expects an array but got {node.kind}")

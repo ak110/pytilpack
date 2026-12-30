@@ -176,7 +176,8 @@ APIの詳細は[ソースコード](https://github.com/ak110/pytilpack/tree/mast
 - `pytilpack.csv`
 - `pytilpack.dataclasses`
 - `pytilpack.json`
-- `pytilpack.jsonc`: JSON with Comments関連
+- `pytilpack.jsonc`: JSONCの既存の値は`edit`で変更する。キーの追加には`add(text, path, key, value)`、削除には`remove(text, path, key)`を使う。`path`は親オブジェクトへのパスで、最上位なら`()`を渡す。
+  既存キーの追加と存在しないキーの削除は`KeyError`、重複したキーの削除は`ValueError`になる
 - `pytilpack.pydantic`
 - `pytilpack.sqlalchemy`
 - `pytilpack.yaml`

@@ -66,6 +66,45 @@ def test_edit_preserves_comments_and_blank_lines() -> None:
     )
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+@pytest.mark.parametrize("comma", ["", ","])
+def test_add_remove_nested(newline: str, comma: str) -> None:
+    text = newline.join(['{"items": [{', '\t"keep" : 1' + comma + " // ,}", "}]}"])
+    result = pytilpack.jsonc.add(text, ("items", 0), '日"', [True])
+    assert result == newline.join(['{"items": [{', '\t"keep" : 1, // ,}', '\t"日\\"": [true]' + comma, "}]}"])
+    assert pytilpack.jsonc.loads(result) == {"items": [{"keep": 1, '日"': [True]}]}
+    assert pytilpack.jsonc.remove(result, ("items", 0), '日"') == text
+
+
+@pytest.mark.parametrize("text", ["{}", "{/* note */}", "{\n // note\n}"])
+def test_add_remove_empty(text: str) -> None:
+    result = pytilpack.jsonc.add(text, (), "x", None)
+    assert pytilpack.jsonc.loads(result) == {"x": None}
+    assert pytilpack.jsonc.remove(result, (), "x") == text
+
+
+@pytest.mark.parametrize("key", ["a", "b", "c"])
+def test_remove_root(key: str) -> None:
+    text = r'{"a": 1 /* , */, "\u0062": {"x": 2}, /* note */ "c": 3}'
+    result = pytilpack.jsonc.remove(text, (), key)
+    expected = {"a": 1, "b": {"x": 2}, "c": 3}
+    del expected[key]
+    assert pytilpack.jsonc.loads(result) == expected
+    assert "/* note */" in result
+    assert "/* , */" in result
+
+
+def test_add_remove_errors() -> None:
+    with pytest.raises(KeyError):
+        pytilpack.jsonc.add(r'{"\u0061": 1}', (), "a", 2)
+    with pytest.raises(KeyError):
+        pytilpack.jsonc.remove("{}", (), "missing")
+    with pytest.raises(ValueError, match="duplicate"):
+        pytilpack.jsonc.remove('{"a": 1, "a": 2}', (), "a")
+    with pytest.raises(TypeError):
+        pytilpack.jsonc.add("[]", (), "a", 2)
+
+
 def test_edit_array_index() -> None:
     text = '{"items": [\n  1, // first\n  2, // second\n  3, // third\n]}\n'
     result = pytilpack.jsonc.edit(text, {("items", 1): 20})
