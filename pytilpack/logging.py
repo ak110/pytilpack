@@ -342,18 +342,23 @@ def truncate_values(
 REDACTED = "[REDACTED]"
 
 _REDACT_HEADER_PATTERN = re.compile(r"(?i)\b((?:proxy-)?authorization)([ \t]*[:=][ \t]*)\S[^\r\n]*")
-_REDACT_NAME = r"(?:(?:proxy-)?authorization|[\w-]*?(?:api[ _-]?key|token|secret|password)[\w-]*)"
+_REDACT_NAMED_KEY = r"[\w-]*?(?:api[ _-]?key|token|secret|password)[\w-]*"
+_REDACT_NAME = rf"(?:(?:proxy-)?authorization|{_REDACT_NAMED_KEY})"
 _REDACT_SPACE = r"(?:\s|\\[nrt])*"
+_REDACT_QUOTES = ('"', "'", r"\"", r"\'")
+_REDACT_CONTINUATION = r"(?a:\w)|\w+Q"
 # pyfltr: allow-comment `\\"`で始まる形は、JSONの文字列の中のJSONに現れる。
 # pyfltr: allow-comment 閉じる引用符がない文字列は、行末までを値とする。
 _REDACT_STRING = "(?:{})".format(
     "|".join(
-        pattern.replace("Q", quote)
-        for quote in ('"', "'")
-        for pattern in (
-            r"Q(?:\\.|[^Q\\\r\n])*(?:Q|\\?(?=[\r\n]|\Z))",
-            r"\\Q(?:\\\\(?:\\\\|\\Q|[^Q\\\r\n])|\\[^Q\\\r\n]|[^Q\\\r\n])*(?:\\Q|\\*(?=[Q\r\n]|\Z))",
+        (
+            r"Q(?:\\.|[^Q\\\r\n]|Q(?=W))*(?:Q(?!W)|\\?(?=[\r\n]|\Z))"
+            if len(quote) == 1
+            else r"\\Q(?:\\\\(?:\\\\|\\Q|[^Q\\\r\n])|\\[^Q\\\r\n]|[^Q\\\r\n]|\\Q(?=W))*(?:\\Q(?!W)|\\*(?=[Q\r\n]|\Z))"
         )
+        .replace("Q", quote[-1])
+        .replace("W", _REDACT_CONTINUATION.replace("Q", re.escape(quote)))
+        for quote in _REDACT_QUOTES
     )
 )
 _REDACT_QUOTED_KEY_PATTERN = re.compile(
@@ -368,11 +373,18 @@ _REDACT_PAIR_PATTERN = re.compile(
 _REDACT_QUOTED_HEADER_BARE_PATTERN = re.compile(
     r"""(?i)((["'])(?:proxy-)?authorization\2[ \t]*[:=][ \t]*)(?!(?:null|none)\b|b["'])[^\s"'\\,{}()\[\]][^,}\])\r\n]*"""
 )
+_REDACT_DELIMITERS = r"\s,;&)}\]"
 _REDACT_NAMED_PATTERN = re.compile(
-    r"""(?i)(["']?)(\b[\w-]*?(?:api[ _-]?key|token|secret|password)[\w-]*)\1([ \t]*[:=][ \t]*)"""
+    rf"""(?i)(?P<head>(?P<key>["']?)\b{_REDACT_NAMED_KEY}(?P=key)[ \t]*[:=][ \t]*)"""
     rf"""(?!\[{_REDACT_SPACE}b?\\?["'])"""
-    r"""(b?"(?:\\.|[^"\\\r\n])*"|b?'(?:\\.|[^'\\\r\n])*'|\[REDACTED\][^\s,;&"')}\]]*|[^\s,;&"')}\]]+)"""
+    r"""|\\\\|\\?["']|[\r\n]"""
 )
+_REDACT_QUOTED_VALUE = re.compile(rf"""(?i)(?P<bytes>b?)(?=(?P<quote>\\?["'])){_REDACT_STRING}""")
+_REDACT_BARE_VALUE = re.compile(rf"(?i)(?:\[REDACTED\]|[^{_REDACT_DELIMITERS}])[^{_REDACT_DELIMITERS}]*")
+_REDACT_OUTER_QUOTE = re.compile(
+    r"\\\\|" + "|".join(rf"{q}(?!{_REDACT_CONTINUATION.replace('Q', q)})" for q in map(re.escape, _REDACT_QUOTES))
+)
+_REDACT_ENCLOSED_VALUE = re.compile(r"""(\\?["'])(?:(?!\1)(?:\\.|[^\\\r\n]))*\1(?!\w)""")
 _REDACT_KEYLIKE_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")
 
 
@@ -383,11 +395,44 @@ def redact_secrets(text: str) -> str:
     for pattern in (_REDACT_QUOTED_KEY_PATTERN, _REDACT_PAIR_PATTERN):
         text = pattern.sub(rf"\g<head>\g<quote>{REDACTED}\g<quote>", text)
     text = _REDACT_QUOTED_HEADER_BARE_PATTERN.sub(rf"\g<1>{REDACTED}", text)
-    text = _REDACT_NAMED_PATTERN.sub(_redact_named_value, text)
+    text = _redact_named_values(text)
     return _REDACT_KEYLIKE_PATTERN.sub(REDACTED, text)
 
 
-def _redact_named_value(match: re.Match[str]) -> str:
-    quote, key, separator, value = match.groups()
-    value = f"{value[: value.index(value[-1]) + 1]}{REDACTED}{value[-1]}" if value[-1] in ("'", '"') else REDACTED
-    return f"{quote}{key}{quote}{separator}{value}"
+def _redact_named_values(text: str) -> str:
+    parts: list[str] = []
+    outer: set[str] = set()
+    start = pos = 0
+    while match := _REDACT_NAMED_PATTERN.search(text, pos):
+        pos = match.end()
+        if not match["head"]:
+            char = match[0]
+            if char in "\r\n":
+                outer.clear()
+            elif char in outer:
+                outer.remove(char)
+            elif char != "\\\\":
+                outer.add(char)
+            continue
+        if (
+            (close := _REDACT_OUTER_QUOTE.match(text, pos))
+            and close[0] in outer
+            and not _REDACT_ENCLOSED_VALUE.match(text, pos)
+        ):
+            continue
+        if value := _REDACT_QUOTED_VALUE.match(text, pos):
+            replacement = value.expand(rf"\g<bytes>\g<quote>{REDACTED}\g<quote>")
+            end = value.end()
+        elif value := _REDACT_BARE_VALUE.match(text, pos):
+            replacement = REDACTED
+            end = value.end()
+            if close := next((m for m in _REDACT_OUTER_QUOTE.finditer(text, pos, end) if m[0] in outer), None):
+                end = close.start()
+            elif text[end - 1] in "\"'":
+                end -= 1
+        else:
+            continue
+        parts.extend((text[start:pos], replacement))
+        start = pos = end
+    parts.append(text[start:])
+    return "".join(parts)
