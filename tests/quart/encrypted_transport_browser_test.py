@@ -357,7 +357,10 @@ navigator.serviceWorker.getRegistration().then((registration) => {
 _RELAY_WORKER = """
 self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
-self.addEventListener("fetch", (event) => event.respondWith(fetch(event.request)));
+self.addEventListener("fetch", (event) => {
+  const byUrl = new URL(self.location.href).searchParams.has("by-url");
+  event.respondWith(fetch(byUrl ? event.request.url : event.request));
+});
 """
 
 
@@ -1709,11 +1712,11 @@ async def test_bootstrap_opens_page_after_delayed_activation() -> None:
         await page.wait_for_selector("#title")
 
 
-async def _open_with_relay_worker(context, site: _Site, path: str):
+async def _open_with_relay_worker(context, site: _Site, path: str, query: str = ""):
     site.use_middleware(False)
     page = await context.new_page()
     await page.goto(site.base_url + path)
-    await page.evaluate("navigator.serviceWorker.register('/relay-worker.js').then(() => null)")
+    await page.evaluate("(url) => navigator.serviceWorker.register(url).then(() => null)", "/relay-worker.js" + query)
     await page.wait_for_function("navigator.serviceWorker.controller !== null")
     site.use_middleware(True)
     return page
@@ -1729,12 +1732,13 @@ async def test_relayed_navigation_opens_page(engine: str) -> None:
         await page.wait_for_selector("#result")
         assert site.calls["form_post"] == 1
 
-    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
-    async with _serve(site), _browser(engine=engine) as context:
-        page = await _open_with_relay_worker(context, site, "/health")
-        await page.goto(site.base_url + "/")
-        await page.wait_for_selector("#title")
-        site.recorder.assert_hidden("MARK-INDEX-BODY")
+    for query in ("", "?by-url"):
+        site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+        async with _serve(site), _browser(engine=engine) as context:
+            page = await _open_with_relay_worker(context, site, "/health", query)
+            await page.goto(site.base_url + "/")
+            await page.wait_for_selector("#title")
+            site.recorder.assert_hidden("MARK-INDEX-BODY")
 
 
 @pytest.mark.asyncio
@@ -1750,11 +1754,12 @@ async def test_relayed_cross_site_submission_is_blocked(engine: str, policy: str
 
 
 @pytest.mark.asyncio
-async def test_relayed_download_is_not_saved(engine: str) -> None:
+@pytest.mark.parametrize("query", ["", "?by-url"])
+async def test_relayed_download_is_not_saved(engine: str, query: str) -> None:
     site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
     _add_file_routes(site)
     async with _serve(site), _browser(engine=engine) as context:
-        page = await _open_with_relay_worker(context, site, "/file/links")
+        page = await _open_with_relay_worker(context, site, "/file/links", query)
         downloads: list[typing.Any] = []
         page.on("download", lambda download: downloads.append(download))  # pylint: disable=unnecessary-lambda
         await page.click("#attribute")

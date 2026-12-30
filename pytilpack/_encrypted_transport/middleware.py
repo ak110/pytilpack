@@ -224,7 +224,8 @@ class EncryptedTransportMiddleware:
                 # pyfltr: allow-comment 起動用ページの読み直しは自分のオリジンからの要求になる。
                 # pyfltr: allow-comment 送信元を隠し、Service Workerが別サイトからの要求と判定できるようにする。
                 headers = [*close, (b"referrer-policy", b"no-referrer")]
-            # pyfltr: allow-comment 中継された画面遷移はdownload属性のあるリンクの要求と区別できない。
+            # pyfltr: allow-comment 暗号化を有効にする前からあるService Workerがfetchで中継した画面遷移は、
+            # pyfltr: allow-comment download属性のあるリンクや画面のfetchの要求と区別できない。
             # pyfltr: allow-comment 403なら、画面では本文の起動用ページが動き、ダウンロードは失敗する。
             status = 403 if relayed else 200
             await self._send_text(send, status, self._bootstrap_page(root), "text/html; charset=utf-8", headers)
@@ -486,13 +487,7 @@ def _is_navigation(scope: Scope) -> bool:
 
 
 def _may_be_relayed_navigation(scope: Scope) -> bool:
-    headers = {name.lower(): value for name, value in scope["headers"]}
-    # pyfltr: allow-comment 暗号化を有効にする前からあるService Workerがfetchで中継すると、画面遷移のSec-Fetch-Modeは、Chromiumではnavigate、Firefoxではsame-originになる。
-    return (
-        headers.get(b"sec-fetch-dest") == b"empty"
-        and headers.get(b"sec-fetch-mode") in (b"navigate", b"same-origin")
-        and b"text/html" in headers.get(b"accept", b"")
-    )
+    return any(name.lower() == b"sec-fetch-dest" and value == b"empty" for name, value in scope["headers"])
 
 
 def _is_cross_site(scope: Scope) -> bool:
