@@ -10,6 +10,7 @@ __lazy_modules__ = [
     "os",
     "pathlib",
     "pytilpack._encrypted_transport",
+    "pytilpack.web",
     "re",
     "typing",
     "urllib.parse",
@@ -29,6 +30,7 @@ import re
 import typing
 import urllib.parse
 
+import pytilpack.web
 from pytilpack._encrypted_transport import bhttp, chunked, hpke
 
 logger = logging.getLogger(__name__)
@@ -193,7 +195,8 @@ class EncryptedTransportMiddleware:
         root = scope.get("root_path", "") or ""
         path: str = scope["path"]
         base = root + TRANSPORT_PATH
-        if not self._is_excluded(path, root):
+        passthrough = self.uninstall or self._is_excluded(path, root)
+        if not passthrough:
             self.key_pair()
         if path == base:
             await self._handle_transport(scope, receive, send, root)
@@ -206,7 +209,11 @@ class EncryptedTransportMiddleware:
         if path == base + "/config":
             await self._send_config(send)
             return
-        if self.uninstall or self._is_excluded(path, root):
+        if passthrough:
+            if root and path == root:
+                scope = {**scope, "path": root + "/"}
+                if scope.get("raw_path") is not None:
+                    scope["raw_path"] += b"/"
             await self.app(scope, receive, send)
             return
         close = await self._drain(scope, receive)
@@ -227,8 +234,10 @@ class EncryptedTransportMiddleware:
             )
 
     def _is_excluded(self, path: str, root: str) -> bool:
-        if root and path.startswith(root):
-            path = path[len(root) :]
+        if root:
+            if not pytilpack.web.path_has_prefix(path, root):
+                return False
+            path = path[len(root) :] or "/"
         return any(cookie_path_matches(excluded, path) for excluded in self.exclude_paths)
 
     def _service_worker(self, root: str) -> str:
@@ -490,7 +499,7 @@ def _inner_scope(scope: Scope, inner: bhttp.Request, root: str, proxy_headers: f
     target = inner.path.decode("ascii")
     raw_path, _, query = target.partition("?")
     path = urllib.parse.unquote(raw_path)
-    if root and not (path == root or path.startswith(root + "/")):
+    if root and not pytilpack.web.path_has_prefix(path, root):
         return None
     # pyfltr: allow-comment 受付パスのfetchが自動で付けるヘッダーより、元のリクエストの指定を優先する4種。
     inner_preferred = ({name.lower() for name, _ in inner.headers} & _INNER_PREFERRED_HEADERS) - proxy_headers

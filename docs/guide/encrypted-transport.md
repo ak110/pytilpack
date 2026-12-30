@@ -36,7 +36,8 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app)
 
 - 暗号化の鍵はアプリの`secret_key`から導く。
   Quartの`session`と同じく全ワーカーで同じ値を設定すれば、追加の保存先なしで全ワーカーが同じ鍵を使う。
-  `secret_key`が未設定なら、ミドルウェアは暗号化しないまま動かず、最初の要求で設定を促す`RuntimeError`を送出する。
+  通常モードで`secret_key`が未設定なら、暗号化対象の最初の要求で設定を促す`RuntimeError`を送出する。
+  解除モードでは、通常のパスへの要求と解除用Service Workerの配信に鍵は要らない。
   `secret_key`を変えると鍵も変わり、ブラウザ側は新しい鍵を取り直して要求を1回だけ再送する。
 - ミドルウェアは、URLの前置き（`APPLICATION_ROOT`、`ProxyFix`の前置き）の直下に受付パス`__transport`を置く。
   Service Workerのスクリプトと鍵の設定もその下で配信する（例: 前置きが無ければ`/__transport`、`/app`なら`/app/__transport`）。

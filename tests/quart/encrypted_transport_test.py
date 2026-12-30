@@ -500,14 +500,37 @@ async def test_plain_requests_not_passed_to_app() -> None:
     assert '"/__transport"' in await response.get_data(as_text=True)
 
 
+@pytest.mark.parametrize("path", ["/app", "/app/"])
+@pytest.mark.asyncio
+async def test_excluded_root(path: str) -> None:
+    app, _, _ = _make_app(exclude_paths=["/"])
+
+    @app.get("/")
+    async def index():
+        return "root"
+
+    client = app.test_client()
+    response = await client.get(path, root_path="/app")
+    assert await response.get_data(as_text=True) == "root"
+    assert (await client.get("/apple", root_path="/app")).status_code == 403
+
+
 @pytest.mark.asyncio
 async def test_uninstall_mode() -> None:
-    app, _, calls = _make_app(uninstall=True)
+    app, _, calls = _make_app(secret=None, uninstall=True)
+
+    @app.get("/")
+    async def index():
+        return "root"
+
     client = app.test_client()
+    assert await (await client.get("/")).get_data(as_text=True) == "root"
     response = await client.get("/echo", headers={"Sec-Fetch-Mode": "navigate"})
     assert (await response.get_json())["path"] == "/echo"
     assert calls == ["/echo"]
-    assert "unregister" in await (await client.get("/__transport/sw.js")).get_data(as_text=True)
+    worker = await client.get("/__transport/sw.js")
+    assert worker.status_code == 200
+    assert "unregister" in await worker.get_data(as_text=True)
 
 
 @pytest.mark.asyncio
