@@ -773,39 +773,7 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
         if (!isRead(request)) return failure(request);
       }
     }
-    return respondFromServer(event);
-  }
-
-  async function respondFromServer(event) {
-    const request = event.request;
-    const order = ++requestCount;
-    const pending = trackPendingRead(request.method, event.clientId, order, readRequestId(request), null);
-    try {
-      if (pending.signal && pending.signal.aborted) throw pending.signal.reason;
-      const site = fetchSite(request);
-      const hasBody = request.method !== "GET" && request.method !== "HEAD";
-      const referrer = await (referrers.get(request) ?? originalReferrer(event));
-      const data = {
-        method: request.method,
-        url: request.url,
-        headers: innerHeaders(request, referrer, site),
-        body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
-        redirect: request.redirect,
-        mode: request.mode,
-        clientId: event.clientId,
-        order,
-        requestId: pending.requestId,
-      };
-      const response = await toResponse(await exchange(data, true, pending.signal), data, pending.signal);
-      if (request.mode !== "navigate" || response.body === null) return response;
-      const body = await response.arrayBuffer();
-      return new Response(body, { status: response.status, headers: response.headers });
-    } catch {
-      console.warn("pytilpack transport: encrypted request failed");
-      return failure(request);
-    } finally {
-      pending.cleanup();
-    }
+    return sendEncrypted(request, { event });
   }
 
   // pyfltr: allow-comment Service Workerが自分で呼んだfetchはfetchイベントを起こさないため、取り込んだスクリプト向けに暗号化した送信の入口を公開する。
@@ -815,26 +783,43 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
     const site = fetchSite(input instanceof Request ? input : request);
     if (!shouldHandle(request)) return fetch(request);
     if (request.signal.aborted) throw request.signal.reason;
+    return sendEncrypted(request, { input, init, site });
+  }
+
+  async function sendEncrypted(request, { event, input, init, site }) {
+    const clientId = event ? event.clientId : null;
     const order = ++requestCount;
-    const pending = trackPendingRead(request.method, null, order, readRequestId(request), request.signal);
+    const pending = trackPendingRead(request.method, clientId, order, readRequestId(request), event ? null : request.signal);
     try {
       if (pending.signal && pending.signal.aborted) throw pending.signal.reason;
-      const hasBody = request.method !== "GET" && request.method !== "HEAD";
-      const original = init?.referrer === undefined ? await referrers.get(input) : undefined;
-      const referrer = original ?? (/^https?:/.test(request.referrer) ? request.referrer : null);
+      let referrer;
+      if (event) {
+        site = fetchSite(request);
+        referrer = await (referrers.get(request) ?? originalReferrer(event));
+      } else {
+        const original = init?.referrer === undefined ? await referrers.get(input) : undefined;
+        referrer = original ?? (/^https?:/.test(request.referrer) ? request.referrer : null);
+      }
       const data = {
         method: request.method,
         url: request.url,
         headers: innerHeaders(request, referrer, site),
-        body: hasBody ? new Uint8Array(await request.arrayBuffer()) : null,
+        body: isRead(request) ? null : new Uint8Array(await request.arrayBuffer()),
         redirect: request.redirect,
         mode: request.mode,
-        clientId: null,
+        clientId,
         order,
         requestId: pending.requestId,
       };
-      return await toResponse(await exchange(data, true, pending.signal), data, pending.signal);
+      const response = await toResponse(await exchange(data, true, pending.signal), data, pending.signal);
+      if (!event || request.mode !== "navigate" || response.body === null) return response;
+      const body = await response.arrayBuffer();
+      return new Response(body, { status: response.status, headers: response.headers });
     } catch (error) {
+      if (event) {
+        console.warn("pytilpack transport: encrypted request failed");
+        return failure(request);
+      }
       if (pending.released()) {
         if (input instanceof Request) releasedRequests.add(input);
         const releasedError = new TypeError(`pytilpack transport: encrypted request failed: ${error}`);
