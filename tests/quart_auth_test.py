@@ -1,4 +1,5 @@
 import asyncio
+import concurrent.futures
 import functools
 import typing
 
@@ -549,7 +550,7 @@ async def test_template_context_fallback_on_loader_error() -> None:
     assert calls == ["known-user"]
 
 
-@pytest.mark.parametrize("route", ["/admin", "/admin-sync"])
+@pytest.mark.parametrize("route", ["/admin", "/admin-sync", "/admin-wrapped"])
 @pytest.mark.parametrize("init_first", [True, False])
 @pytest.mark.asyncio
 async def test_admin_without_preload(route: str, init_first: bool) -> None:
@@ -589,6 +590,26 @@ async def test_admin_without_preload(route: str, init_first: bool) -> None:
     assert (await client.get(route)).status_code == 403
     users.clear()
     assert (await client.get(route)).status_code == 401
+
+
+def test_sync_admin_with_single_worker() -> None:
+    app = quart.Quart(__name__)
+    app.secret_key = "secret"
+    auth = pytilpack.quart_auth.QuartAuth[User](app, cookie_secure=False)
+    _add_admin_routes(app)
+
+    @auth.user_loader
+    async def load_user(user_id: str) -> User:
+        async with asyncio.timeout(5):
+            return await asyncio.to_thread(User, user_id, is_admin=True)
+
+    async def request() -> None:
+        asyncio.get_running_loop().set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=1))
+        client = app.test_client()
+        assert (await client.get("/login_admin")).status_code == 200
+        assert (await client.get("/admin-sync")).status_code == 200
+
+    asyncio.run(request())
 
 
 @pytest.mark.asyncio

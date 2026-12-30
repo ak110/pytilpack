@@ -1,6 +1,5 @@
-__lazy_modules__ = ["asyncio", "functools", "inspect", "logging", "pytilpack.python", "quart", "quart_auth", "typing"]
+__lazy_modules__ = ["functools", "inspect", "logging", "pytilpack.python", "quart", "quart_auth", "typing"]
 
-import asyncio
 import functools
 import inspect
 import logging
@@ -37,9 +36,25 @@ class QuartAuth[UserType: UserMixin](quart_auth.QuartAuth):
     def init_app(self, app: quart.Quart) -> None:
         super().init_app(app)
 
-        @app.before_request
-        async def remember_loop() -> None:
-            quart.g.quart_auth_loop = asyncio.get_running_loop()
+        if not self.singleton:
+            return
+        convert = app.sync_to_async
+
+        def sync_to_async[**P, R](func: typing.Callable[P, R]) -> typing.Callable[P, typing.Awaitable[R]]:
+            view = convert(func)
+            if not getattr(func, "_quart_auth_sync_admin", False):
+                return view
+
+            @functools.wraps(func)
+            async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+                # pyfltr: allow-comment ローダーが同じexecutorを使えるよう、同期ビューのワーカーを取る前に解決する。
+                if self.auser_loader_func is not None:
+                    await self.ensure_user_loaded()
+                return await view(*args, **kwargs)
+
+            return wrapper
+
+        app.sync_to_async = sync_to_async  # type: ignore[method-assign]
 
     # pylint: disable=invalid-overridden-method
     # pyright: ignore[reportIncompatibleMethodOverride]
@@ -130,12 +145,6 @@ class QuartAuth[UserType: UserMixin](quart_auth.QuartAuth):
         if auth_id is None:
             quart.g.quart_auth_current_user = AnonymousUser()
         elif self.user_loader_func is None:
-            loop = getattr(quart.g, "quart_auth_loop", None)
-            if loop is not None and loop.is_running():
-                try:
-                    asyncio.get_running_loop()
-                except RuntimeError:
-                    return asyncio.run_coroutine_threadsafe(self.ensure_user_loaded(), loop).result()
             raise RuntimeError("同期処理の前に await pytilpack.quart_auth.ensure_user_loaded() を呼び出してください")
         else:
             quart.g.quart_auth_current_user = self.user_loader_func(auth_id)
@@ -221,6 +230,7 @@ def admin_only[**P, R](func: typing.Callable[P, R]) -> typing.Callable[P, R]:
             _require_admin(_find_extension().current_user)
             return func(*args, **kwargs)
 
+    vars(sync_wrapper)["_quart_auth_sync_admin"] = True
     return sync_wrapper
 
 
