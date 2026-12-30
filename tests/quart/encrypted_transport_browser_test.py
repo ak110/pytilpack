@@ -1674,6 +1674,30 @@ async def test_push_after_replacing_existing_registration(overlap: str) -> None:
         await _dispatch_notificationclick(page)
 
 
+@pytest.mark.asyncio
+async def test_bootstrap_opens_page_after_delayed_activation() -> None:
+    site = _make_site()
+    site.use_middleware(False)
+    async with _serve(site), _browser(locale="en-US") as context:
+        other = await context.new_page()
+        await other.goto(site.base_url + "/")
+        await other.evaluate("navigator.serviceWorker.register('/legacy-push-worker.js').then(() => null)")
+        await other.wait_for_function("navigator.serviceWorker.controller !== null")
+        await other.evaluate(
+            "new Promise((resolve) => { window.source = new EventSource('/events?tag=MARK-SSE'); window.source.onmessage = resolve; })"
+            ".then(() => null)"
+        )
+
+        site.use_middleware(True)
+        page = await context.new_page()
+        await page.goto(site.base_url + "/")
+        await page.wait_for_function("navigator.serviceWorker.getRegistration().then((r) => r.waiting !== null)")
+        await _wait_bootstrap_message(page, _BOOTSTRAP_MESSAGES["en-US"]["sw"])
+        await other.evaluate("window.source.close()")
+        site.sse_continue.set()
+        await page.wait_for_selector("#title")
+
+
 def _add_leave_routes(site: _Site) -> None:
     guide = (pathlib.Path(__file__).parents[2] / "docs/guide/encrypted-transport.md").read_text(encoding="utf-8")
     snippet = re.search(r"```javascript\n(function sendOnLeave\(.*?)```", guide, re.DOTALL)
