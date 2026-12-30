@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import typing
 
 import pytest
@@ -6,6 +7,7 @@ import pytest_asyncio
 import quart
 import quart.typing
 import quart_auth
+import werkzeug.exceptions
 
 import pytilpack.quart
 import pytilpack.quart_auth
@@ -28,6 +30,19 @@ def _add_admin_routes(app: quart.Quart) -> None:
     @pytilpack.quart_auth.admin_only
     def admin_sync():
         return "admin sync page"
+
+    def decorate(func: typing.Callable[[], str]) -> typing.Callable[[], str]:
+        @functools.wraps(func)
+        def wrapper() -> str:
+            return func() + "!"
+
+        return wrapper
+
+    @app.get("/admin-wrapped")
+    @decorate
+    @pytilpack.quart_auth.admin_only
+    def admin_wrapped() -> str:
+        return "admin"
 
     @app.route("/login_admin")
     async def login_admin():
@@ -574,6 +589,52 @@ async def test_admin_without_preload(route: str, init_first: bool) -> None:
     assert (await client.get(route)).status_code == 403
     users.clear()
     assert (await client.get(route)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_sync_admin_calls(app: quart.Quart) -> None:
+    @pytilpack.quart_auth.admin_only
+    def admin() -> str:
+        return "admin"
+
+    async with app.test_request_context("/"):
+        with pytest.raises(werkzeug.exceptions.Unauthorized):
+            admin()
+        pytilpack.quart_auth.login_user("user1")
+        with pytest.raises(werkzeug.exceptions.Forbidden):
+            admin()
+        pytilpack.quart_auth.login_user("admin1")
+        assert admin() == "admin"
+
+    client = app.test_client()
+    assert (await client.get("/admin-wrapped")).status_code == 401
+    await client.get("/login")
+    assert (await client.get("/admin-wrapped")).status_code == 403
+    await client.get("/login_admin")
+    assert await (await client.get("/admin-wrapped")).get_data(as_text=True) == "admin!"
+
+
+@pytest.mark.asyncio
+async def test_logout_during_user_load() -> None:
+    app = quart.Quart(__name__)
+    app.secret_key = "secret"
+    auth = pytilpack.quart_auth.QuartAuth[User](app)
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    @auth.user_loader
+    async def load_user(user_id: str) -> User:
+        started.set()
+        await resume.wait()
+        return User(user_id, is_admin=True)
+
+    async with app.test_request_context("/"), asyncio.timeout(5), asyncio.TaskGroup() as group:
+        pytilpack.quart_auth.login_user("admin1")
+        loading = group.create_task(pytilpack.quart_auth.acurrent_user())
+        await started.wait()
+        pytilpack.quart_auth.logout_user()
+        resume.set()
+    assert not loading.result().is_authenticated
 
 
 @pytest.mark.asyncio

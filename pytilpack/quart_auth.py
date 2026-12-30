@@ -1,5 +1,6 @@
-__lazy_modules__ = ["functools", "inspect", "logging", "pytilpack.python", "quart", "quart_auth", "typing"]
+__lazy_modules__ = ["asyncio", "functools", "inspect", "logging", "pytilpack.python", "quart", "quart_auth", "typing"]
 
+import asyncio
 import functools
 import inspect
 import logging
@@ -31,6 +32,14 @@ class QuartAuth[UserType: UserMixin](quart_auth.QuartAuth):
         super().__init__(*args, **kwargs)
         self.user_loader_func: typing.Callable[[str], UserType | None] | None = None
         self.auser_loader_func: typing.Callable[[str], typing.Coroutine[typing.Any, typing.Any, UserType | None]] | None = None
+
+    @typing.override
+    def init_app(self, app: quart.Quart) -> None:
+        super().init_app(app)
+
+        @app.before_request
+        async def remember_loop() -> None:
+            quart.g.quart_auth_loop = asyncio.get_running_loop()
 
     # pylint: disable=invalid-overridden-method
     # pyright: ignore[reportIncompatibleMethodOverride]
@@ -85,7 +94,13 @@ class QuartAuth[UserType: UserMixin](quart_auth.QuartAuth):
         if auth_id is None:
             quart.g.quart_auth_current_user = AnonymousUser()
         elif self.auser_loader_func is not None:
-            quart.g.quart_auth_current_user = await self.auser_loader_func(auth_id)
+            identity = self.load_user()
+            user = await self.auser_loader_func(auth_id)
+            if getattr(quart.g, "quart_auth_current_user", None) is not None:
+                return quart.g.quart_auth_current_user
+            if self.load_user() is not identity:
+                return await self.ensure_user_loaded()
+            quart.g.quart_auth_current_user = user
         elif self.user_loader_func is not None:
             quart.g.quart_auth_current_user = self.user_loader_func(auth_id)
         else:
@@ -115,6 +130,12 @@ class QuartAuth[UserType: UserMixin](quart_auth.QuartAuth):
         if auth_id is None:
             quart.g.quart_auth_current_user = AnonymousUser()
         elif self.user_loader_func is None:
+            loop = getattr(quart.g, "quart_auth_loop", None)
+            if loop is not None and loop.is_running():
+                try:
+                    asyncio.get_running_loop()
+                except RuntimeError:
+                    return asyncio.run_coroutine_threadsafe(self.ensure_user_loaded(), loop).result()
             raise RuntimeError("同期処理の前に await pytilpack.quart_auth.ensure_user_loaded() を呼び出してください")
         else:
             quart.g.quart_auth_current_user = self.user_loader_func(auth_id)
@@ -176,25 +197,31 @@ async def ais_admin(attr_name: str = "is_admin") -> bool:
     return user.is_authenticated and getattr(user, attr_name, False)
 
 
-@typing.overload
-def admin_only[**P, R](func: typing.Callable[P, typing.Awaitable[R]]) -> typing.Callable[P, typing.Awaitable[R]]: ...
+def _require_admin(user: UserMixin) -> None:
+    if not user.is_authenticated:
+        quart.abort(401)
+    if not getattr(user, "is_admin", False):
+        quart.abort(403)
 
 
-@typing.overload
-def admin_only[**P, R](func: typing.Callable[P, R]) -> typing.Callable[P, typing.Awaitable[R]]: ...
+def admin_only[**P, R](func: typing.Callable[P, R]) -> typing.Callable[P, R]:
+    if inspect.iscoroutinefunction(func):
 
+        @functools.wraps(func)
+        async def async_wrapper(*args: P.args, **kwargs: P.kwargs):
+            _require_admin(await acurrent_user())
+            return await func(*args, **kwargs)
 
-def admin_only[**P](func: typing.Callable[P, typing.Any]) -> typing.Callable[P, typing.Awaitable[typing.Any]]:
-    @functools.wraps(func)
-    async def wrapper(*args: P.args, **kwargs: P.kwargs):
-        user = await acurrent_user()
-        if not user.is_authenticated:
-            quart.abort(401)
-        if not getattr(user, "is_admin", False):
-            quart.abort(403)
-        return await quart.current_app.ensure_async(func)(*args, **kwargs)
+        return typing.cast(typing.Callable[P, R], async_wrapper)
 
-    return wrapper
+    else:
+
+        @functools.wraps(func)
+        def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+            _require_admin(_find_extension().current_user)
+            return func(*args, **kwargs)
+
+    return sync_wrapper
 
 
 def _find_extension(app: quart.Quart | None = None) -> QuartAuth:
