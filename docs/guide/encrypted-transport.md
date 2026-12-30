@@ -55,8 +55,8 @@ app.asgi_app = pytilpack.quart.EncryptedTransport(app)
 app.asgi_app = pytilpack.quart.EncryptedTransport(app, exclude_paths=["/healthz", "/webhooks"])
 ```
 
-起動用ページ（Service Workerを準備する間と、準備できない時に出るページ）の表示中は、タブにアプリのファビコンが出ない。
-ブラウザが自動で取得する`/favicon.ico`がService Workerを経由せず、ミドルウェアが403を返すためである。
+Service Workerを準備できない時などに出る案内のページでは、タブにアプリのファビコンが出ない。
+`/favicon.ico`の要求がService Workerを経由せず、ミドルウェアが403を返すためである。
 ファビコンを出すには、ファビコンのパスを`exclude_paths`へ加える。
 この場合、ファビコンの要求と応答は暗号化されない。
 

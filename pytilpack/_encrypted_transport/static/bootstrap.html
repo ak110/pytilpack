@@ -14,7 +14,13 @@
   const SW = __PYTILPACK_TRANSPORT_SW__;
   const SCOPE = __PYTILPACK_TRANSPORT_SCOPE__;
   const ja = (navigator.language || "").startsWith("ja");
+  // pyfltr: allow-comment アイコンの要求は、古いService Workerから新しい方への切り替えを止めうるため、案内を出すまで起こさない。
+  const icon = document.createElement("link");
+  icon.rel = "icon";
+  icon.href = "data:,";
+  document.head.append(icon);
   const show = (en, jaText, titleEn, titleJa) => {
+    icon.href = "/favicon.ico";
     document.title = ja ? titleJa : titleEn;
     document.getElementById("pytilpack-transport-message").textContent = ja ? jaText : en;
   };
@@ -53,8 +59,19 @@
     const registration = await navigator.serviceWorker.register(SW, { scope: SCOPE });
     const scriptURL = new URL(SW, location.href).href;
     const deadline = Date.now() + 10000;
+    let retryAt = null;
     while (!registration.active || registration.active.scriptURL !== scriptURL) {
       if (Date.now() > deadline) throw new Error("timeout");
+      // pyfltr: allow-comment Chromiumは、古いService Workerを止める途中に要求が届くと切り替えをやめ、頼み直すまで新しい方を待たせ続ける。
+      // pyfltr: allow-comment 同じService Workerへ2回以上頼み直しても効果がないため、開いた直後の要求が収まる頃に1回だけ頼む。
+      const { waiting } = registration;
+      if (waiting && waiting.scriptURL === scriptURL) {
+        retryAt ??= Date.now() + 1000;
+        if (Date.now() >= retryAt) {
+          retryAt = Infinity;
+          waiting.postMessage({ type: "pytilpack-transport-skip-waiting" });
+        }
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   } catch {

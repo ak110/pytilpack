@@ -8,6 +8,7 @@
   const RESEND_MESSAGE = "pytilpack-transport-resend";
   const ABORT_MESSAGE = "pytilpack-transport-abort";
   const SEND_MESSAGE = "pytilpack-transport-send";
+  const SKIP_WAITING_MESSAGE = "pytilpack-transport-skip-waiting";
   const RELEASE_READS_MESSAGE = "pytilpack-transport-release-reads";
   const RELEASE_READ_MESSAGE = "pytilpack-transport-release-read";
   const REQUEST_ID_HEADER = "x-pytilpack-transport-request-id";
@@ -869,6 +870,9 @@ document.getElementById("pytilpack-transport-reload").addEventListener("click", 
     );
   });
 
+  self.addEventListener("message", (event) => {
+    if (event.data && event.data.type === SKIP_WAITING_MESSAGE) event.waitUntil(self.skipWaiting());
+  });
   self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
   self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
   self.addEventListener("fetch", (event) => {

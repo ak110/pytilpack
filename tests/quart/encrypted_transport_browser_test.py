@@ -337,6 +337,20 @@ _LEGACY_PUSH_WORKER = """
 self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("push", () => {});
+self.addEventListener("fetch", (event) => {
+  if (event.request.mode !== "navigate") event.respondWith(fetch(event.request));
+});
+"""
+
+# pyfltr: allow-comment Chromiumは、古いService Workerを止める途中に要求が届くと切り替えをやめる。その重なりを起こす。
+_OVERLAP_SCRIPT = """
+navigator.serviceWorker.getRegistration().then((registration) => {
+  registration.addEventListener("updatefound", () => {
+    registration.installing.addEventListener("statechange", async () => {
+      for (let i = 0; i < 20; i++) await fetch("/overlap").catch(() => {});
+    }, {once: true});
+  });
+});
 """
 
 
@@ -809,6 +823,14 @@ async def test_excluded_favicon_reaches_app_while_bootstrap_shown() -> None:
         assert all(status == 200 for status in statuses)
         assert calls == len(statuses)
         assert site.calls["index"] == 0
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_does_not_request_favicon_while_loading() -> None:
+    site = _make_site()
+    async with _serve(site), _browser(channel="chromium") as context:
+        await _open_established(context, site)
+        assert "/favicon.ico" not in [e.path for e in site.recorder.exchanges]
 
 
 def _add_file_routes(site: _Site) -> None:
@@ -1622,7 +1644,8 @@ async def test_push_with_prefix_initial_registration() -> None:
 
 
 @pytest.mark.asyncio
-async def test_push_after_replacing_existing_registration() -> None:
+@pytest.mark.parametrize("overlap", ["bootstrap", "other-tab"])
+async def test_push_after_replacing_existing_registration(overlap: str) -> None:
     site = _make_site(service_worker_script=_PUSH_SCRIPT)
     site.use_middleware(False)
     async with _serve(site), _browser(channel="chromium", permissions=["notifications"]) as context:
@@ -1635,6 +1658,12 @@ async def test_push_after_replacing_existing_registration() -> None:
         before = await _registrations(context, page)
         assert len(before) == 1
 
+        if overlap == "other-tab":
+            other = await context.new_page()
+            await other.goto(site.base_url + "/")
+            await other.evaluate(_OVERLAP_SCRIPT)
+        else:
+            await page.add_init_script(_OVERLAP_SCRIPT)
         site.use_middleware(True)
         await page.goto(site.base_url + "/")
         await page.wait_for_selector("#title")
