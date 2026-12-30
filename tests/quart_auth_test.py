@@ -201,7 +201,9 @@ async def test_logout_clears_user_in_same_request(app: quart.Quart) -> None:
 async def test_logout_with_async_loader_allows_sync_current_user(app_async: quart.Quart) -> None:
     async with app_async.test_request_context("/"):
         pytilpack.quart_auth.login_user("user1")
+        assert not pytilpack.quart_auth.is_authenticated()
         assert (await pytilpack.quart_auth.acurrent_user()).is_authenticated
+        assert pytilpack.quart_auth.is_authenticated()
         pytilpack.quart_auth.logout_user()
         with pytest.warns(DeprecationWarning):
             assert not pytilpack.quart_auth.current_user().is_authenticated
@@ -532,6 +534,34 @@ async def test_template_context_fallback_on_loader_error() -> None:
     assert calls == ["known-user"]
 
 
+@pytest.mark.parametrize("route", ["/admin", "/admin-sync"])
+@pytest.mark.asyncio
+async def test_admin_without_preload(route: str) -> None:
+    app = quart.Quart(__name__)
+    app.secret_key = "secret"
+    auth = pytilpack.quart_auth.QuartAuth[User](cookie_secure=False)
+    auth.init_app(app)
+    _add_admin_routes(app)
+    users = {"admin1": User("admin", is_admin=True)}
+
+    @auth.user_loader
+    async def load_user(user_id: str) -> User | None:
+        return users.get(user_id)
+
+    @app.before_request
+    async def reset() -> None:
+        if "reset" in quart.request.args:
+            pytilpack.quart_auth.reset_user(User("replacement", is_admin=True))
+            assert pytilpack.quart_auth.is_authenticated()
+
+    client = app.test_client()
+    assert (await client.get(route + "?reset")).status_code == 200
+    assert (await client.get("/login_admin")).status_code == 200
+    assert (await client.get(route)).status_code == 200
+    users.clear()
+    assert (await client.get(route)).status_code == 401
+
+
 @pytest.mark.asyncio
 async def test_reset_user(app: quart.Quart) -> None:
     async with app.test_request_context("/"):
@@ -539,3 +569,7 @@ async def test_reset_user(app: quart.Quart) -> None:
         replacement = User("second")
         pytilpack.quart_auth.reset_user(replacement)
         assert await pytilpack.quart_auth.acurrent_user() is replacement
+        assert pytilpack.quart_auth.is_authenticated()
+        pytilpack.quart_auth.login_user("admin1")
+        pytilpack.quart_auth.reset_user(pytilpack.quart_auth.AnonymousUser())
+        assert not pytilpack.quart_auth.is_authenticated()

@@ -40,6 +40,10 @@ class QuartAuth[UserType: UserMixin](quart_auth.QuartAuth):
 
     async def _before_request(self) -> None:
         quart.g.quart_auth_current_user = None
+        if self.auser_loader_func is not None and quart.request.endpoint is not None:
+            view = quart.current_app.view_functions.get(quart.request.endpoint)
+            if getattr(view, "_quart_auth_sync_admin", False):
+                await self.ensure_user_loaded()
 
     # pylint: disable=invalid-overridden-method
     # pyright: ignore[reportIncompatibleMethodOverride]
@@ -120,12 +124,12 @@ class QuartAuth[UserType: UserMixin](quart_auth.QuartAuth):
         if getattr(quart.g, "quart_auth_current_user", None) is not None:
             return quart.g.quart_auth_current_user
 
-        assert self.user_loader_func is not None
         auth_id = quart_auth.current_user.auth_id
         if auth_id is None:
             quart.g.quart_auth_current_user = AnonymousUser()
+        elif self.user_loader_func is None:
+            raise RuntimeError("同期処理の前に await pytilpack.quart_auth.ensure_user_loaded() を呼び出してください")
         else:
-            assert auth_id is not None
             quart.g.quart_auth_current_user = self.user_loader_func(auth_id)
         return self._finish_user_load(auth_id)
 
@@ -155,7 +159,14 @@ async def ensure_user_loaded() -> None:
 
 
 def is_authenticated() -> bool:
-    return quart_auth.current_user.auth_id is not None
+    # pyfltr: allow-comment 非同期ローダーでは、ensure_user_loaded()などでユーザーを解決するまでFalseを返す。
+    user = getattr(quart.g, "quart_auth_current_user", None)
+    if user is None:
+        ext = _find_extension()
+        if ext.auser_loader_func is not None:
+            return False
+        user = ext.current_user
+    return user.is_authenticated
 
 
 @pytilpack.python.deprecated("Use pytilpack.quart_auth.acurrent_user instead.")
@@ -169,12 +180,20 @@ async def acurrent_user() -> UserMixin:
 
 @pytilpack.python.deprecated("Use pytilpack.quart_auth.ais_admin instead.")
 def is_admin(attr_name: str = "is_admin") -> bool:
-    return is_authenticated() and getattr(_find_extension().current_user, attr_name)
+    user = _find_extension().current_user
+    return user.is_authenticated and getattr(user, attr_name, False)
 
 
 async def ais_admin(attr_name: str = "is_admin") -> bool:
     user = await acurrent_user()
-    return user.is_authenticated and getattr(user, attr_name)
+    return user.is_authenticated and getattr(user, attr_name, False)
+
+
+def _require_admin(user: UserMixin) -> None:
+    if not user.is_authenticated:
+        quart.abort(401)
+    if not getattr(user, "is_admin", False):
+        quart.abort(403)
 
 
 def admin_only[**P, R](func: typing.Callable[P, R]) -> typing.Callable[P, R]:
@@ -182,10 +201,7 @@ def admin_only[**P, R](func: typing.Callable[P, R]) -> typing.Callable[P, R]:
 
         @functools.wraps(func)
         async def async_wrapper(*args: P.args, **kwargs: P.kwargs):
-            if not is_authenticated():
-                quart.abort(401)
-            if not await ais_admin():
-                quart.abort(403)
+            _require_admin(await acurrent_user())
             return await func(*args, **kwargs)
 
         return typing.cast(typing.Callable[P, R], async_wrapper)
@@ -194,12 +210,10 @@ def admin_only[**P, R](func: typing.Callable[P, R]) -> typing.Callable[P, R]:
 
         @functools.wraps(func)
         def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-            if not is_authenticated():
-                quart.abort(401)
-            ext = _find_extension()
-            if not getattr(ext.current_user, "is_admin", False):
-                quart.abort(403)
+            _require_admin(_find_extension().current_user)
             return func(*args, **kwargs)
+
+        vars(sync_wrapper)["_quart_auth_sync_admin"] = True
 
     return sync_wrapper
 
