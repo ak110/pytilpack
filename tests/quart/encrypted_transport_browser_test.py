@@ -354,6 +354,13 @@ navigator.serviceWorker.getRegistration().then((registration) => {
 """
 
 
+_RELAY_WORKER = """
+self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", (event) => event.respondWith(fetch(event.request)));
+"""
+
+
 _FORWARD_HANDLER_SCRIPT = """
 self.pytilpackTransport.setFetchHandler((event) => {
   const {request} = event;
@@ -510,6 +517,10 @@ def _make_site(
     @app.route("/legacy-push-worker.js")
     async def legacy_push_worker():
         return quart.Response(_LEGACY_PUSH_WORKER, content_type="text/javascript")
+
+    @app.route("/relay-worker.js")
+    async def relay_worker():
+        return quart.Response(_RELAY_WORKER, content_type="text/javascript")
 
     raw_app = app.asgi_app
     transport = pytilpack.quart.EncryptedTransport(
@@ -1696,6 +1707,65 @@ async def test_bootstrap_opens_page_after_delayed_activation() -> None:
         await other.evaluate("window.source.close()")
         site.sse_continue.set()
         await page.wait_for_selector("#title")
+
+
+async def _open_with_relay_worker(context, site: _Site, path: str):
+    site.use_middleware(False)
+    page = await context.new_page()
+    await page.goto(site.base_url + path)
+    await page.evaluate("navigator.serviceWorker.register('/relay-worker.js').then(() => null)")
+    await page.wait_for_function("navigator.serviceWorker.controller !== null")
+    site.use_middleware(True)
+    return page
+
+
+@pytest.mark.asyncio
+async def test_relayed_navigation_opens_page(engine: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await _open_with_relay_worker(context, site, "/form")
+        await page.fill("#x", "MARK-FORM-X")
+        await page.click("#submit")
+        await page.wait_for_selector("#result")
+        assert site.calls["form_post"] == 1
+
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await _open_with_relay_worker(context, site, "/health")
+        await page.goto(site.base_url + "/")
+        await page.wait_for_selector("#title")
+        site.recorder.assert_hidden("MARK-INDEX-BODY")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", ["", "no-referrer"])
+async def test_relayed_cross_site_submission_is_blocked(engine: str, policy: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    async with _serve(site), _foreign_site() as foreign, _browser(engine=engine, locale="en-US") as context:
+        page = await _open_with_relay_worker(context, site, "/health")
+        await page.goto(foreign(site.base_url + "/form", policy=policy))
+        await page.click("#submit")
+        await page.get_by_text("Your submission was not accepted.").wait_for()
+        assert site.calls["form_post"] == 0
+
+
+@pytest.mark.asyncio
+async def test_relayed_download_is_not_saved(engine: str) -> None:
+    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+    _add_file_routes(site)
+    async with _serve(site), _browser(engine=engine) as context:
+        page = await _open_with_relay_worker(context, site, "/file/links")
+        downloads: list[typing.Any] = []
+        page.on("download", lambda download: downloads.append(download))  # pylint: disable=unnecessary-lambda
+        await page.click("#attribute")
+        await _wait_until(lambda: any(e.path == "/file" and e.status == 403 for e in site.recorder.exchanges))
+        # pyfltr: allow-comment 保存が始まるなら、後から始めた別のダウンロードより先に通知される。
+        await page.evaluate(
+            "const link = document.createElement('a');"
+            " link.href = URL.createObjectURL(new Blob(['later'])); link.download = 'later.txt'; link.click();"
+        )
+        await _wait_until(lambda: any(d.suggested_filename == "later.txt" for d in downloads))
+        assert all([await d.failure() for d in downloads if d.suggested_filename != "later.txt"])
 
 
 def _add_leave_routes(site: _Site) -> None:
