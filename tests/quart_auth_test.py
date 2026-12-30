@@ -535,12 +535,14 @@ async def test_template_context_fallback_on_loader_error() -> None:
 
 
 @pytest.mark.parametrize("route", ["/admin", "/admin-sync"])
+@pytest.mark.parametrize("init_first", [True, False])
 @pytest.mark.asyncio
-async def test_admin_without_preload(route: str) -> None:
+async def test_admin_without_preload(route: str, init_first: bool) -> None:
     app = quart.Quart(__name__)
     app.secret_key = "secret"
     auth = pytilpack.quart_auth.QuartAuth[User](cookie_secure=False)
-    auth.init_app(app)
+    if init_first:
+        auth.init_app(app)
     _add_admin_routes(app)
     users = {"admin1": User("admin", is_admin=True)}
 
@@ -553,11 +555,23 @@ async def test_admin_without_preload(route: str) -> None:
         if "reset" in quart.request.args:
             pytilpack.quart_auth.reset_user(User("replacement", is_admin=True))
             assert pytilpack.quart_auth.is_authenticated()
+        elif "anonymous" in quart.request.args:
+            pytilpack.quart_auth.reset_user(pytilpack.quart_auth.AnonymousUser())
+            assert not pytilpack.quart_auth.is_authenticated()
+        elif "login" in quart.request.args:
+            pytilpack.quart_auth.login_user("admin1", set_cookie=False)
 
+    if not init_first:
+        auth.init_app(app)
     client = app.test_client()
     assert (await client.get(route + "?reset")).status_code == 200
+    assert (await client.get(route + "?login")).status_code == 200
+    assert (await client.get(route)).status_code == 401
     assert (await client.get("/login_admin")).status_code == 200
+    assert (await client.get(route + "?anonymous")).status_code == 401
     assert (await client.get(route)).status_code == 200
+    users["admin1"].is_admin = False
+    assert (await client.get(route)).status_code == 403
     users.clear()
     assert (await client.get(route)).status_code == 401
 
