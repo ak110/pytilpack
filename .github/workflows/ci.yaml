@@ -31,6 +31,8 @@ jobs:
     # 静的解析は基準とする1つのPythonのバージョンだけで実行し（part: lint）、
     # ほかのバージョンを含む全バージョンでは、pytestで実行時の互換性だけを検証する（part: pytest）。
     # 同じランナーでpytestと静的解析を同時に動かすとCPUを取り合い、CI全体の終わりが遅れるため、ジョブを分ける。
+    # 静的解析のうちpylintは最も長くかかるため、並列実行できる3.14の専用のジョブで動かす（part: pylint）。
+    # 3.15では、並列実行が使うdill（0.4.1で確認）が未対応で、pylintが異常終了する。
     strategy:
       matrix:
         include:
@@ -44,6 +46,8 @@ jobs:
             part: pytest
           - python-version: "3.15"
             part: lint
+          - python-version: "3.14"
+            part: pylint
     env:
       UV_PYTHON: ${{ matrix.python-version }}
       # mise等がGitHub APIを呼び出す際のレート制限（403）回避。
@@ -87,9 +91,14 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-groups --all-extras
 
-      - name: Test with pyfltr（pytest以外）
+      # pylintはpyproject.tomlで無効にしているため、このステップでは動かない。
+      - name: Test with pyfltr（pytestとpylint以外）
         if: ${{ matrix.part == 'lint' }}
-        run: pyfltr ci --enable=pylint --disable=pytest --output-format=github-annotations
+        run: pyfltr ci --disable=pytest --output-format=github-annotations
+
+      - name: Test with pyfltr（pylintのみ）
+        if: ${{ matrix.part == 'pylint' }}
+        run: pyfltr ci --commands=pylint --enable=pylint --pylint-args=--jobs=4 --output-format=github-annotations
 
       - name: Test with pyfltr（pytestのみ）
         if: ${{ matrix.part == 'pytest' }}
