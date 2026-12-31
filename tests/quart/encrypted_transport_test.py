@@ -583,7 +583,7 @@ def test_cookie_path_matches(cookie_path: str, request_path: str, expected: bool
 
 async def _read_until_closed(reader: asyncio.StreamReader) -> bytes:
     data = b""
-    with contextlib.suppress(ConnectionResetError):
+    with contextlib.suppress(ConnectionError):
         while chunk := await reader.read(65536):
             data += chunk
     return data
