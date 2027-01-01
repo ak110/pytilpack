@@ -51,6 +51,6 @@ uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run <path>
 
 公開へ渡す前に、変更したPythonファイルだけにまとめて1回`pylint`をかけ、指摘を直す。
 上の`pyfltr run`に`--commands=pylint --enable=pylint`を足し、変更した`.py`ファイルだけを渡す。
-レーンから統合先へ直接取り込む時は、取り込みの検証で`pylint`が動くため省く。
+レーンから統合先へ直接取り込む時だけは、代わりに`atk lane submit --run-verification`で取り込み時に実行する。
 
 コミット時にはフックで`pyfltr fast`が動く。
