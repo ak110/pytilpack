@@ -41,6 +41,19 @@ def _make_environ(
     return environ
 
 
+def _capture_environ(middleware: pytilpack.flask.proxy_fix.ProxyFix, input_environ: dict) -> dict:
+    captured: list[dict] = []
+
+    def capture(environ: dict, start_response: typing.Any) -> list[bytes]:
+        del start_response
+        captured.append(dict(environ))
+        return [b"OK"]
+
+    middleware.app = capture
+    list(middleware(input_environ, _noop_start_response))
+    return captured[0]
+
+
 def test_static_prefix_sets_config_at_init():
     app, _ = _make_app({"static_prefix": "/myapp"})
 
@@ -161,61 +174,34 @@ def test_prefix_requires_path_boundary():
 def test_invalid_prefix_is_rejected(caplog):
     _, middleware = _make_app({"x_prefix": 1})
 
-    captured_environs: list[dict] = []
-
-    def capture_app(environ, start_response):
-        del start_response
-        captured_environs.append(dict(environ))
-        return [b"OK"]
-
-    middleware.app = capture_app
-
     with caplog.at_level(logging.WARNING, logger="pytilpack.flask.proxy_fix"):
         environ = _make_environ(prefix="//evil.com")
-        list(middleware(environ, _noop_start_response))
+        received = _capture_environ(middleware, environ)
 
     assert middleware.flaskapp.config.get("APPLICATION_ROOT", "/") == "/"
-    assert captured_environs[0].get("SCRIPT_NAME", "") == ""
+    assert received.get("SCRIPT_NAME", "") == ""
     assert any("不正な値" in r.message for r in caplog.records)
 
 
 def test_crlf_prefix_is_rejected(caplog):
     app, middleware = _make_app({"x_prefix": 1})
 
-    captured_environs: list[dict] = []
-
-    def capture_app(environ, start_response):
-        del start_response
-        captured_environs.append(dict(environ))
-        return [b"OK"]
-
-    middleware.app = capture_app
-
     with caplog.at_level(logging.WARNING, logger="pytilpack.flask.proxy_fix"):
         environ = _make_environ(prefix="/app\r\nX-Injected: evil")
-        list(middleware(environ, _noop_start_response))
+        received = _capture_environ(middleware, environ)
 
     assert app.config.get("APPLICATION_ROOT", "/") == "/"
-    assert captured_environs[0].get("SCRIPT_NAME", "") == ""
+    assert received.get("SCRIPT_NAME", "") == ""
     assert any("不正な値" in r.message for r in caplog.records)
 
 
 def test_werkzeug_does_not_reapply_rejected_prefix():
     _, middleware = _make_app({"x_prefix": 1})
 
-    captured_environs: list[dict] = []
-
-    def capture_app(environ, start_response):
-        del start_response
-        captured_environs.append(dict(environ))
-        return [b"OK"]
-
-    middleware.app = capture_app
-
     environ = _make_environ(prefix="//evil.com")
-    list(middleware(environ, _noop_start_response))
+    received = _capture_environ(middleware, environ)
 
-    script_name = captured_environs[0].get("SCRIPT_NAME", "")
+    script_name = received.get("SCRIPT_NAME", "")
     assert not script_name.startswith("//")
     assert script_name != "//evil.com"
 
@@ -223,38 +209,20 @@ def test_werkzeug_does_not_reapply_rejected_prefix():
 def test_forwarded_host_trusted_hosts_allowed():
     _, middleware = _make_app({"x_host": 1, "trusted_hosts": ["allowed.example.com"]})
 
-    captured_environs: list[dict] = []
-
-    def capture_app(environ, start_response):
-        del start_response
-        captured_environs.append(dict(environ))
-        return [b"OK"]
-
-    middleware.app = capture_app
-
     environ = _make_environ(host="allowed.example.com")
-    list(middleware(environ, _noop_start_response))
+    received = _capture_environ(middleware, environ)
 
-    assert captured_environs[0]["HTTP_HOST"] == "allowed.example.com"
+    assert received["HTTP_HOST"] == "allowed.example.com"
 
 
 def test_forwarded_host_trusted_hosts_rejected(caplog):
     _, middleware = _make_app({"x_host": 1, "trusted_hosts": ["allowed.example.com"]})
 
-    captured_environs: list[dict] = []
-
-    def capture_app(environ, start_response):
-        del start_response
-        captured_environs.append(dict(environ))
-        return [b"OK"]
-
-    middleware.app = capture_app
-
     with caplog.at_level(logging.WARNING, logger="pytilpack.flask.proxy_fix"):
         environ = _make_environ(host="evil.example.com")
-        list(middleware(environ, _noop_start_response))
+        received = _capture_environ(middleware, environ)
 
-    original_host = captured_environs[0].get("HTTP_HOST", "")
+    original_host = received.get("HTTP_HOST", "")
     assert "evil.example.com" not in original_host
     assert any("許可リスト外" in r.message for r in caplog.records)
 
@@ -262,20 +230,11 @@ def test_forwarded_host_trusted_hosts_rejected(caplog):
 def test_forwarded_host_crlf_rejected(caplog):
     _, middleware = _make_app({"x_host": 1})
 
-    captured_environs: list[dict] = []
-
-    def capture_app(environ, start_response):
-        del start_response
-        captured_environs.append(dict(environ))
-        return [b"OK"]
-
-    middleware.app = capture_app
-
     with caplog.at_level(logging.WARNING, logger="pytilpack.flask.proxy_fix"):
         environ = _make_environ(host="evil.com\r\nX-Injected: bad")
-        list(middleware(environ, _noop_start_response))
+        received = _capture_environ(middleware, environ)
 
-    http_host = captured_environs[0].get("HTTP_HOST", "")
+    http_host = received.get("HTTP_HOST", "")
     assert "\r" not in http_host
     assert "X-Injected" not in http_host
     assert any("不正な値" in r.message for r in caplog.records)
@@ -284,33 +243,16 @@ def test_forwarded_host_crlf_rejected(caplog):
 def test_path_info_prefix_stripped():
     _, middleware = _make_app({"x_prefix": 1})
 
-    captured_environs: list[dict] = []
-
-    def capture_app(environ, start_response):
-        del start_response
-        captured_environs.append(dict(environ))
-        return [b"OK"]
-
-    middleware.app = capture_app
-
     environ = _make_environ(prefix="/app", path="/app/test")
-    list(middleware(environ, _noop_start_response))
+    received = _capture_environ(middleware, environ)
 
-    assert captured_environs[0]["SCRIPT_NAME"] == "/app"
-    assert captured_environs[0]["PATH_INFO"] == "/test"
+    assert received["SCRIPT_NAME"] == "/app"
+    assert received["PATH_INFO"] == "/test"
 
 
 @pytest.mark.parametrize(("hops", "expected"), [(0, ""), (1, "/last"), (2, "/app,part"), (3, "/first"), (4, "")])
 def test_quoted_prefix_trust_hops(hops: int, expected: str) -> None:
     _, middleware = _make_app({"x_prefix": hops})
-    captured: list[dict] = []
-
-    def capture(environ, start_response):
-        del start_response
-        captured.append(dict(environ))
-        return [b"OK"]
-
-    middleware.app = capture
     environ = _make_environ(prefix='/first, "/app,part", /last')
-    list(middleware(environ, _noop_start_response))
-    assert captured[0]["SCRIPT_NAME"] == expected
+    received = _capture_environ(middleware, environ)
+    assert received["SCRIPT_NAME"] == expected

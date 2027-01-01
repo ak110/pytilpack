@@ -47,6 +47,18 @@ def _make_scope(headers: list[tuple[bytes, bytes]] | None = None) -> dict:
     }
 
 
+async def _capture_scope(middleware: pytilpack.quart.proxy_fix.ProxyFix, input_scope: dict) -> dict:
+    captured: list[dict] = []
+
+    async def capture(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
+        del receive, send
+        captured.append(scope)
+
+    middleware.asgi_app = capture
+    await middleware(input_scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
+    return captured[0]
+
+
 @pytest.mark.asyncio
 async def test_static_prefix_sets_config_at_init():
     app, _ = _make_app({"static_prefix": "/myapp"})
@@ -197,20 +209,12 @@ async def test_prefix_requires_path_boundary():
 async def test_invalid_prefix_is_rejected(caplog):
     _, middleware = _make_app({"x_prefix": 1})
 
-    received_scopes: list[dict] = []
-
-    async def fake_asgi(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        received_scopes.append(scope)
-
-    middleware.asgi_app = fake_asgi
-
     with caplog.at_level(logging.WARNING, logger="pytilpack.quart.proxy_fix"):
         scope = _make_scope([(b"x-forwarded-prefix", b"//evil.com")])
-        await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
+        received = await _capture_scope(middleware, scope)
 
     assert middleware.quartapp.config.get("APPLICATION_ROOT", "/") == "/"
-    assert received_scopes[0].get("root_path", "") == ""
+    assert received.get("root_path", "") == ""
     assert any("不正な値" in r.message for r in caplog.records)
 
 
@@ -218,20 +222,12 @@ async def test_invalid_prefix_is_rejected(caplog):
 async def test_crlf_prefix_is_rejected(caplog):
     app, middleware = _make_app({"x_prefix": 1})
 
-    received_scopes: list[dict] = []
-
-    async def fake_asgi(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        received_scopes.append(scope)
-
-    middleware.asgi_app = fake_asgi
-
     with caplog.at_level(logging.WARNING, logger="pytilpack.quart.proxy_fix"):
         scope = _make_scope([(b"x-forwarded-prefix", b"/app\r\nX-Injected: evil")])
-        await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
+        received = await _capture_scope(middleware, scope)
 
     assert app.config.get("APPLICATION_ROOT", "/") == "/"
-    assert received_scopes[0].get("root_path", "") == ""
+    assert received.get("root_path", "") == ""
     assert any("不正な値" in r.message for r in caplog.records)
 
 
@@ -239,39 +235,23 @@ async def test_crlf_prefix_is_rejected(caplog):
 async def test_forwarded_host_trusted_hosts_allowed():
     _, middleware = _make_app({"x_host": 1, "trusted_hosts": ["allowed.example.com"]})
 
-    received_scopes: list[dict] = []
-
-    async def fake_asgi(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        received_scopes.append(scope)
-
-    middleware.asgi_app = fake_asgi
-
     scope = _make_scope([(b"host", b"localhost"), (b"x-forwarded-host", b"allowed.example.com")])
-    await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
+    received = await _capture_scope(middleware, scope)
 
-    assert received_scopes[0]["server"] == ("allowed.example.com", 80)
-    assert [value for name, value in received_scopes[0]["headers"] if name == b"host"] == [b"allowed.example.com"]
+    assert received["server"] == ("allowed.example.com", 80)
+    assert [value for name, value in received["headers"] if name == b"host"] == [b"allowed.example.com"]
 
 
 @pytest.mark.asyncio
 async def test_forwarded_host_trusted_hosts_rejected(caplog):
     _, middleware = _make_app({"x_host": 1, "trusted_hosts": ["allowed.example.com"]})
 
-    received_scopes: list[dict] = []
-
-    async def fake_asgi(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        received_scopes.append(scope)
-
-    middleware.asgi_app = fake_asgi
-
     with caplog.at_level(logging.WARNING, logger="pytilpack.quart.proxy_fix"):
         scope = _make_scope([(b"host", b"localhost"), (b"x-forwarded-host", b"evil.example.com")])
-        await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
+        received = await _capture_scope(middleware, scope)
 
-    assert received_scopes[0]["server"] == ("localhost", 80)
-    assert [value for name, value in received_scopes[0]["headers"] if name == b"host"] == [b"localhost"]
+    assert received["server"] == ("localhost", 80)
+    assert [value for name, value in received["headers"] if name == b"host"] == [b"localhost"]
     assert any("許可リスト外" in r.message for r in caplog.records)
 
 
@@ -279,20 +259,12 @@ async def test_forwarded_host_trusted_hosts_rejected(caplog):
 async def test_forwarded_host_crlf_rejected(caplog):
     _, middleware = _make_app({"x_host": 1})
 
-    received_scopes: list[dict] = []
-
-    async def fake_asgi(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        received_scopes.append(scope)
-
-    middleware.asgi_app = fake_asgi
-
     with caplog.at_level(logging.WARNING, logger="pytilpack.quart.proxy_fix"):
         scope = _make_scope([(b"host", b"localhost"), (b"x-forwarded-host", b"evil.com\r\nX-Injected: bad")])
-        await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
+        received = await _capture_scope(middleware, scope)
 
-    assert received_scopes[0]["server"] == ("localhost", 80)
-    assert [value for name, value in received_scopes[0]["headers"] if name == b"host"] == [b"localhost"]
+    assert received["server"] == ("localhost", 80)
+    assert [value for name, value in received["headers"] if name == b"host"] == [b"localhost"]
     assert any("不正な値" in r.message for r in caplog.records)
 
 
@@ -301,18 +273,10 @@ async def test_static_prefix_scope_root_path_is_set():
     app, middleware = _make_app({"static_prefix": "/myapp", "x_prefix": 1})
     assert app.config["APPLICATION_ROOT"] == "/myapp"
 
-    received_scopes: list[dict] = []
-
-    async def fake_asgi(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        received_scopes.append(scope)
-
-    middleware.asgi_app = fake_asgi
-
     scope = _make_scope([(b"x-forwarded-prefix", b"/other")])
-    await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
+    received = await _capture_scope(middleware, scope)
 
-    assert received_scopes[0]["root_path"] == "/other"
+    assert received["root_path"] == "/other"
     assert app.config["APPLICATION_ROOT"] == "/myapp"
 
 
@@ -320,16 +284,9 @@ async def test_static_prefix_scope_root_path_is_set():
 @pytest.mark.parametrize(("hops", "expected"), [(0, ""), (1, "/last"), (2, "/app,part"), (3, "/first"), (4, "")])
 async def test_quoted_prefix_across_header_lines(hops: int, expected: str) -> None:
     _, middleware = _make_app({"x_prefix": hops})
-    captured: list[dict] = []
-
-    async def capture(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        captured.append(scope)
-
-    middleware.asgi_app = capture
     scope = _make_scope([(b"x-forwarded-prefix", b"/first"), (b"x-forwarded-prefix", b'"/app,part", /last')])
-    await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
-    assert captured[0]["root_path"] == expected
+    received = await _capture_scope(middleware, scope)
+    assert received["root_path"] == expected
 
 
 @pytest.mark.asyncio
@@ -359,15 +316,8 @@ async def test_forwarded_host_and_port(
     expected_host: list[bytes],
 ) -> None:
     _, middleware = _make_app({"x_host": 1, "x_port": 1})
-    captured: list[dict] = []
-
-    async def capture(scope: typing.Any, receive: typing.Any, send: typing.Any) -> None:
-        del receive, send
-        captured.append(scope)
-
-    middleware.asgi_app = capture
     scope = _make_scope(list(headers.items())) | {"server": server}
-    await middleware(scope, _noop_receive, _noop_send)  # type: ignore[arg-type]
+    received = await _capture_scope(middleware, scope)
 
-    assert captured[0]["server"] == expected_server
-    assert [value for name, value in captured[0]["headers"] if name == b"host"] == expected_host
+    assert received["server"] == expected_server
+    assert [value for name, value in received["headers"] if name == b"host"] == expected_host
