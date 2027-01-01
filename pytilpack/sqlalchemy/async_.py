@@ -178,8 +178,7 @@ class _MemoryRunner:
         self._lock = threading.Lock()
         self._ready = threading.Event()
         self._runner: asyncio.Runner | None = None
-        self._closed = False
-        self._closing = False
+        self._close_requested = False
         self._close_after_run: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, None]] | None = None
         self._thread = threading.Thread(target=self._serve, name="pytilpack-memory-runner", daemon=True)
         self._thread.start()
@@ -196,25 +195,21 @@ class _MemoryRunner:
                 job()
                 with self._lock:
                     cleanup = self._close_after_run
-                    if cleanup is not None:
-                        self._close_after_run = None
-                        self._closed = True
+                    self._close_after_run = None
                 if cleanup is not None:
                     runner.run(cleanup())
                     break
-        with self._lock:
-            self._closed = True
 
     def is_current_thread(self) -> bool:
         return self._thread is threading.current_thread()
 
-    def is_closed(self) -> bool:
+    def is_close_requested(self) -> bool:
         with self._lock:
-            return self._closed or self._closing
+            return self._close_requested
 
     def schedule_close_after_run(self, cleanup: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, None]]) -> None:
         with self._lock:
-            self._closing = True
+            self._close_requested = True
             self._close_after_run = cleanup
 
     def run[T](self, coro: typing.Coroutine[typing.Any, typing.Any, T]) -> T:
@@ -257,7 +252,7 @@ class _MemoryRunner:
                     self._runner.get_loop().call_soon_threadsafe(task.cancel)
 
         with self._lock:
-            if self._closed or self._closing:
+            if self._close_requested:
                 coro.close()
                 raise _RunnerClosedError
             self._queue.put(_job)
@@ -268,7 +263,7 @@ class _MemoryRunner:
             _request_cancel()
             done.wait(timeout=5.0)
             raise
-        if self.is_closed():
+        if self.is_close_requested():
             self._thread.join()
         ok, payload = result_box[0]
         if ok:
@@ -285,9 +280,8 @@ class _MemoryRunner:
             self._runner.run(cleanup())
 
         with self._lock:
-            already_closing = self._closed or self._closing
-            if not already_closing:
-                self._closing = True
+            if not self._close_requested:
+                self._close_requested = True
                 self._queue.put(_cleanup_job)
                 self._queue.put(None)
         self._thread.join()
@@ -546,7 +540,7 @@ class AsyncMixin(_QueryMixin, sqlalchemy.ext.asyncio.AsyncAttrs, _ReprMixin, _To
 
             while True:
                 runner: _MemoryRunner | None = getattr(cls._memory_runner_local, "runner", None)
-                created = runner is None or runner.is_closed()
+                created = runner is None or runner.is_close_requested()
                 if created:
                     runner = _MemoryRunner()
                     cls._memory_runner_local.runner = runner
