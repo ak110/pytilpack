@@ -191,12 +191,7 @@ def get_list(
     default: list[str] | _Unset = _UNSET,
     environ: collections.abc.Mapping[str, str] | None = None,
 ) -> list[str]:
-    value = (os.environ if environ is None else environ).get(key)
-    if value is None:
-        if isinstance(default, _Unset):
-            raise ValueError(f"環境変数 {key} が設定されていません。環境変数を設定するか、default引数を指定する")
-        return default
-    return [s for s in (item.strip() for item in value.split(separator)) if s]
+    return _get_typed(key, lambda v: [s for item in v.split(separator) if (s := item.strip())], default, environ)
 
 
 def get_or_none(key: str, *, environ: collections.abc.Mapping[str, str] | None = None) -> str | None:

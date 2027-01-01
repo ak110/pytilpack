@@ -209,19 +209,10 @@ def get[T](
                 data = data[k]  # type: ignore[assignment]
             else:
                 return default_value
-        elif isinstance(data, list):
-            if isinstance(k, int):
-                if 0 <= k < len(data):
-                    data = data[k]  # type: ignore[assignment]
-                else:
-                    return default_value
-            else:
-                if errors == "strict":
-                    raise ValueError(
-                        f"{_stringify_key(key)} not found;"
-                        " specify a key that matches the data structure, or pass errors='ignore' to get default_value"
-                    )
+        elif isinstance(data, list) and isinstance(k, int):
+            if not 0 <= k < len(data):
                 return default_value
+            data = data[k]  # type: ignore[assignment]
         else:
             if errors == "strict":
                 raise ValueError(

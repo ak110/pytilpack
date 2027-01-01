@@ -162,12 +162,12 @@ def test_get():
     assert get(data, "none", 2) == 2
     assert get(data, "none", 2, default_if_none=False) is None
 
-    with pytest.raises(ValueError):
-        get(data, ["a", 0, "b", "c"])
+    with pytest.raises(ValueError, match=r"^\.a\[0\]\.b\.c not found;"):
+        get(data, ["a", 0, "b", "c"], 2)
     assert get(data, ["a", 0, "b", "c"], 2, errors="ignore") == 2
 
-    with pytest.raises(ValueError):
-        get(data, ["a", "0"])
+    with pytest.raises(ValueError, match=r"^\.a\.0 not found;"):
+        get(data, ["a", "0"], 2)
     assert get(data, ["a", "0"], 2, errors="ignore") == 2
 
 

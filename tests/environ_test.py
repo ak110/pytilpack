@@ -71,14 +71,17 @@ def test_get_list() -> None:
     assert pytilpack.environ.get_list("TEST_LIST", environ=env) == ["a", "b", "c"]
     env = {"TEST_LIST": "a,,b,,c"}
     assert pytilpack.environ.get_list("TEST_LIST", environ=env) == ["a", "b", "c"]
-    env = {"TEST_LIST": "a:b:c"}
+    env = {"TEST_LIST": " a : :b:: c "}
     assert pytilpack.environ.get_list("TEST_LIST", separator=":", environ=env) == [
         "a",
         "b",
         "c",
     ]
+    assert not pytilpack.environ.get_list("TEST_LIST", default=["x"], environ={"TEST_LIST": ""})
     assert pytilpack.environ.get_list("TEST_LIST", default=["x"], environ={}) == ["x"]
-    with pytest.raises(ValueError, match="TEST_LIST"):
+    with pytest.raises(
+        ValueError, match="^環境変数 TEST_LIST が設定されていません。環境変数を設定するか、default引数を指定する$"
+    ):
         pytilpack.environ.get_list("TEST_LIST", environ={})
 
 
