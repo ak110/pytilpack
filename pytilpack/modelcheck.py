@@ -262,7 +262,6 @@ class ThreadExplorer:
                 ctx.trace.append(st)
                 ctx.last_index[chosen] = len(ctx.trace) - 1
                 ctx.status[chosen] = "running"
-                ctx.go.add(chosen)
                 ctx.cond.notify_all()
             if not ctx.wait_parked(chosen):
                 self._fail(ctx, threads, chosen)
@@ -339,7 +338,6 @@ class _RunContext:
         self.step_timeout = step_timeout
         self.status: dict[str, typing.Literal["new", "running", "waiting", "done"]] = dict.fromkeys(names, "new")
         self.pending: dict[str, Step] = {}
-        self.go: set[str] = set()
         self.aborted = False
         self.locks: dict[collections.abc.Hashable, str] = {}
         self.trace: list[Step] = []
@@ -354,13 +352,10 @@ class _RunContext:
             self.pending[actor] = pending
             self.status[actor] = "waiting"
             self.cond.notify_all()
-            while actor not in self.go:
-                if self.aborted:
-                    raise ExplorationAborted
+            while self.status[actor] == "waiting" and not self.aborted:
                 self.cond.wait()
             if self.aborted:
                 raise ExplorationAborted
-            self.go.discard(actor)
 
     def release(self, actor: str, lock_id: collections.abc.Hashable) -> None:
         with self.cond:
