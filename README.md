@@ -34,13 +34,17 @@ extras付きの導入例は `pip install 'pytilpack2[fastapi]'`。
 
 ## 主な使い方
 
-各モジュールを個別にインポートして利用する。
+必要なモジュールだけをインポートする。
+例えば、標準のインストールでコメント付きのJSONを読み込める。
 
 ```python
-import pytilpack.xxx
+import pytilpack.jsonc
+
+settings = pytilpack.jsonc.loads('{"timeout": 30} // 秒')
+print(settings)
 ```
 
-`xxx` には対象ライブラリ名（`httpx` や `pathlib` など）が入る。
+`{'timeout': 30}` と表示される。
 
 モジュール一覧は[ドキュメント](https://ak110.github.io/pytilpack/)を参照し、APIの詳細はソースコードを読む。
 一部はCLIもある。詳細は[CLIコマンド](https://ak110.github.io/pytilpack/guide/cli/)を参照。

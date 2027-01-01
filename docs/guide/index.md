@@ -110,13 +110,18 @@ version="${tag#v}"
 
 ## 主な使い方
 
-各モジュールを個別にインポートして利用する。
+必要なモジュールだけをインポートする。
+例えば、`pytilpack.jsonc` はextrasを追加せずに使える。
+次の例では、コメント付きのJSONからタイムアウトの秒数を取り出す。
 
 ```python
-import pytilpack.xxx
+import pytilpack.jsonc
+
+settings = pytilpack.jsonc.loads('{"timeout": 30} // 秒')
+print(settings["timeout"])
 ```
 
-`xxx`には対象ライブラリ名（`httpx`や`pathlib`など）が入る。
+`30` と表示される。
 
 一部はCLIもある。詳細は[CLIコマンド](cli.md)を参照。
 
