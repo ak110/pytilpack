@@ -1,31 +1,10 @@
-__lazy_modules__ = ["dataclasses", "pytilpack.io", "typing", "yaml"]
+__lazy_modules__ = ["pytilpack.io", "typing", "yaml"]
 
-import dataclasses
 import typing
 
 import yaml
 
 import pytilpack.io
-
-
-@dataclasses.dataclass
-class _DumpOptions:
-    allow_unicode: bool | None = True
-    width: int = 99
-    default_style: str | None = None
-    default_flow_style: bool | None = False
-    sort_keys: bool = False
-    Dumper: typing.Any = None
-
-    def to_kwargs(self) -> dict[str, typing.Any]:
-        return {
-            "allow_unicode": self.allow_unicode,
-            "width": self.width,
-            "default_style": self.default_style,
-            "default_flow_style": self.default_flow_style,
-            "sort_keys": self.sort_keys,
-            "Dumper": self.Dumper,
-        }
 
 
 def load(
@@ -83,15 +62,15 @@ def _build_dump_options(
     default_flow_style: bool | None,
     sort_keys: bool,
     Dumper: typing.Any,
-) -> _DumpOptions:
-    return _DumpOptions(
-        allow_unicode=allow_unicode,
-        width=width,
-        default_style=default_style,
-        default_flow_style=default_flow_style,
-        sort_keys=sort_keys,
-        Dumper=Dumper,
-    )
+) -> dict[str, typing.Any]:
+    return {
+        "allow_unicode": allow_unicode,
+        "width": width,
+        "default_style": default_style,
+        "default_flow_style": default_flow_style,
+        "sort_keys": sort_keys,
+        "Dumper": Dumper,
+    }
 
 
 def save(
@@ -109,7 +88,7 @@ def save(
     options = _build_dump_options(allow_unicode, width, default_style, default_flow_style, sort_keys, Dumper)
     pytilpack.io.write_text(
         dest,
-        yaml.dump(data, **options.to_kwargs(), **kwargs),
+        yaml.dump(data, **options, **kwargs),
         encoding=encoding,
     )
 
@@ -129,7 +108,7 @@ def save_all(
     options = _build_dump_options(allow_unicode, width, default_style, default_flow_style, sort_keys, Dumper)
     pytilpack.io.write_text(
         dest,
-        yaml.dump_all(data, **options.to_kwargs(), **kwargs),
+        yaml.dump_all(data, **options, **kwargs),
         encoding=encoding,
     )
 
@@ -145,7 +124,7 @@ def dumps(
     **kwargs,
 ) -> str:
     options = _build_dump_options(allow_unicode, width, default_style, default_flow_style, sort_keys, Dumper)
-    return yaml.dump(data, **options.to_kwargs(), **kwargs)
+    return yaml.dump(data, **options, **kwargs)
 
 
 def dumps_all(
@@ -159,4 +138,4 @@ def dumps_all(
     **kwargs,
 ) -> str:
     options = _build_dump_options(allow_unicode, width, default_style, default_flow_style, sort_keys, Dumper)
-    return yaml.dump_all(data, **options.to_kwargs(), **kwargs)
+    return yaml.dump_all(data, **options, **kwargs)

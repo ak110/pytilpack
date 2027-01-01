@@ -1,10 +1,40 @@
 import io
 import pathlib
+import typing
 
 import pytest
 import yaml
 
 import pytilpack.yaml
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"Dumper": yaml.SafeDumper, "allow_unicode": False, "sort_keys": True, "explicit_start": True},
+        {"default_flow_style": True, "default_style": '"', "width": 12},
+    ],
+)
+def test_dump_options(tmp_path: pathlib.Path, options: dict[str, typing.Any]) -> None:
+    documents = [{"z": ["東京", "one two three four"], "a": "大阪"}, {"b": "京都"}]
+    expected_options = {
+        "Dumper": pytilpack.yaml.CustomDumper,
+        "allow_unicode": True,
+        "sort_keys": False,
+        "width": 99,
+        **options,
+    }
+    single = yaml.dump(documents[0], **expected_options)
+    multiple = yaml.dump_all(documents, **expected_options)
+    assert pytilpack.yaml.dumps(documents[0], **options) == single
+    assert pytilpack.yaml.dumps_all(documents, **options) == multiple
+
+    path = tmp_path / "options.yaml"
+    pytilpack.yaml.save(path, documents[0], **options)
+    assert path.read_text(encoding="utf-8") == single
+    pytilpack.yaml.save_all(path, documents, **options)
+    assert path.read_text(encoding="utf-8") == multiple
 
 
 def test_load_not_exist(tmp_path: pathlib.Path) -> None:
