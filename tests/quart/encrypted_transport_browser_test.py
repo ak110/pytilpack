@@ -1728,21 +1728,22 @@ async def _open_with_relay_worker(context, site: _Site, path: str, query: str = 
 
 @pytest.mark.asyncio
 async def test_relayed_navigation_opens_page(engine: str) -> None:
-    site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
-    async with _serve(site), _browser(engine=engine) as context:
-        page = await _open_with_relay_worker(context, site, "/form")
-        await page.fill("#x", "MARK-FORM-X")
-        await page.click("#submit")
-        await page.wait_for_selector("#result")
-        assert site.calls["form_post"] == 1
-
-    for query in _RELAYS:
+    async with _launch_browser(engine) as browser:
         site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
-        async with _serve(site), _browser(engine=engine) as context:
-            page = await _open_with_relay_worker(context, site, "/health", query)
-            await page.goto(site.base_url + "/")
-            await page.wait_for_selector("#title")
-            site.recorder.assert_hidden("MARK-INDEX-BODY")
+        async with _serve(site), await browser.new_context() as context:
+            page = await _open_with_relay_worker(context, site, "/form")
+            await page.fill("#x", "MARK-FORM-X")
+            await page.click("#submit")
+            await page.wait_for_selector("#result")
+            assert site.calls["form_post"] == 1
+
+        for query in _RELAYS:
+            site = _make_site(exclude_paths=_EXCLUDE_WITH_FAVICON)
+            async with _serve(site), await browser.new_context() as context:
+                page = await _open_with_relay_worker(context, site, "/health", query)
+                await page.goto(site.base_url + "/")
+                await page.wait_for_selector("#title")
+                site.recorder.assert_hidden("MARK-INDEX-BODY")
 
 
 @pytest.mark.asyncio
