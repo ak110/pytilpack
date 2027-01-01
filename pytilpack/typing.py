@@ -41,8 +41,7 @@ def is_instance(value: typing.Any, expected_type: typing.Any, path: str = "") ->
                 field_value = getattr(value, field.name)
                 field_type = hints.get(field.name, typing.Any)
                 field_path = f"{path}.{field.name}" if path else field.name
-                if not is_instance(field_value, field_type, field_path):
-                    return False
+                is_instance(field_value, field_type, field_path)
             return True
         else:
             if not isinstance(value, expected_type):
@@ -54,12 +53,10 @@ def is_instance(value: typing.Any, expected_type: typing.Any, path: str = "") ->
     if origin is typing.Union or origin is types.UnionType:
         for arg in args:
             try:
-                if is_instance(value, arg, path):
-                    return True
+                return is_instance(value, arg, path)
             except TypeError:
                 continue
         _raise_type_error(value, expected_type, path)
-        return False
 
     if origin in {list, set, tuple}:
         if not isinstance(value, origin):
@@ -72,8 +69,7 @@ def is_instance(value: typing.Any, expected_type: typing.Any, path: str = "") ->
             _raise_type_error(value, expected_type, path)
         for i, (elem, elem_type) in enumerate(zip(value, elem_types, strict=True)):
             elem_path = f"{path}[{i}]" if path else f"[{i}]"
-            if not is_instance(elem, elem_type, elem_path):
-                return False
+            is_instance(elem, elem_type, elem_path)
         return True
 
     if origin is dict:
@@ -84,10 +80,8 @@ def is_instance(value: typing.Any, expected_type: typing.Any, path: str = "") ->
         key_type, val_type = args
         for k, v in value.items():
             key_path = f"{path}[{k!r}]" if path else f"[{k!r}]"
-            if not is_instance(k, key_type, f"{path}.<key>" if path else "<key>"):
-                return False
-            if not is_instance(v, val_type, key_path):
-                return False
+            is_instance(k, key_type, f"{path}.<key>" if path else "<key>")
+            is_instance(v, val_type, key_path)
         return True
 
     if origin is typing.Literal:
@@ -100,6 +94,6 @@ def is_instance(value: typing.Any, expected_type: typing.Any, path: str = "") ->
     return True
 
 
-def _raise_type_error(value: typing.Any, expected_type: typing.Any, path: str) -> None:
+def _raise_type_error(value: typing.Any, expected_type: typing.Any, path: str) -> typing.NoReturn:
     location = f"位置 {path}: " if path else ""
     raise TypeError(f"{location}型 {expected_type} を期待しますが、{type(value)} の値が設定されています。(値:{value!r})")
