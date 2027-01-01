@@ -62,16 +62,30 @@ def test_main_no_command(capsys) -> None:
     assert "pytilpack <サブコマンド> --help" in captured.err
 
 
-@pytest.fixture(name="fake_missing_sqlalchemy")
-def _fake_missing_sqlalchemy(monkeypatch: pytest.MonkeyPatch) -> None:
+def _fake_import_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    module_path: str,
+    error: ImportError,
+    *,
+    cause: ImportError | None = None,
+) -> None:
     real_import_module = importlib.import_module
 
     def fake(name: str, package: str | None = None):
-        if name == "pytilpack.cli.wait_for_db_connection":
-            raise ModuleNotFoundError("No module named 'sqlalchemy'", name="sqlalchemy")
+        if name == module_path:
+            raise error from cause
         return real_import_module(name, package)
 
     monkeypatch.setattr(pytilpack.cli.main.importlib, "import_module", fake)
+
+
+@pytest.fixture(name="fake_missing_sqlalchemy")
+def _fake_missing_sqlalchemy(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_import_failure(
+        monkeypatch,
+        "pytilpack.cli.wait_for_db_connection",
+        ModuleNotFoundError("No module named 'sqlalchemy'", name="sqlalchemy"),
+    )
     monkeypatch.setattr(logging, "basicConfig", lambda *args, **kwargs: None)
 
 
@@ -110,36 +124,23 @@ def test_main_missing_extras_exits(capsys, argv: list[str]) -> None:
 
 
 def test_main_real_import_error_reraised(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_import_module = importlib.import_module
-
-    def fake(name: str, package: str | None = None):
-        if name == "pytilpack.cli.wait_for_db_connection":
-            raise ModuleNotFoundError(
-                f"No module named {name!r}",
-                name=name,
-            )
-        return real_import_module(name, package)
-
-    monkeypatch.setattr(pytilpack.cli.main.importlib, "import_module", fake)
+    module_path = "pytilpack.cli.wait_for_db_connection"
+    error = ModuleNotFoundError(f"No module named {module_path!r}", name=module_path)
+    _fake_import_failure(monkeypatch, module_path, error)
 
     with pytest.raises(ModuleNotFoundError) as exc_info:
         pytilpack.cli.main.main(["--help"])
+    assert exc_info.value is error
     assert exc_info.value.name == "pytilpack.cli.wait_for_db_connection"
 
 
 @pytest.fixture(name="fake_missing_mcp_dependency")
 def _fake_missing_mcp_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_import_module = importlib.import_module
-
-    def fake(name: str, package: str | None = None):
-        if name == "pytilpack.cli.mcp":
-            raise ModuleNotFoundError(
-                "No module named 'mcp.server.mcpserver'",
-                name="mcp.server.mcpserver",
-            )
-        return real_import_module(name, package)
-
-    monkeypatch.setattr(pytilpack.cli.main.importlib, "import_module", fake)
+    _fake_import_failure(
+        monkeypatch,
+        "pytilpack.cli.mcp",
+        ModuleNotFoundError("No module named 'mcp.server.mcpserver'", name="mcp.server.mcpserver"),
+    )
     monkeypatch.setattr(logging, "basicConfig", lambda *args, **kwargs: None)
 
 
@@ -158,17 +159,14 @@ def test_main_help_survives_missing_core_dep(capsys) -> None:
 
 @pytest.fixture(name="fake_incompatible_mcp_dependency")
 def _fake_incompatible_mcp_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_import_module = importlib.import_module
-
-    def fake(name: str, package: str | None = None):
-        if name == "pytilpack.cli.mcp":
-            raise ImportError(
-                "internal detail: FastMCP_REVIEW_SENTINEL from '/internal/mcp/_compat.py'",
-                name="mcp.server.mcpserver",
-            )
-        return real_import_module(name, package)
-
-    monkeypatch.setattr(pytilpack.cli.main.importlib, "import_module", fake)
+    _fake_import_failure(
+        monkeypatch,
+        "pytilpack.cli.mcp",
+        ImportError(
+            "internal detail: FastMCP_REVIEW_SENTINEL from '/internal/mcp/_compat.py'",
+            name="mcp.server.mcpserver",
+        ),
+    )
     monkeypatch.setattr(logging, "basicConfig", lambda *args, **kwargs: None)
 
 
@@ -192,17 +190,11 @@ def test_main_incompatible_optional_dep_exits(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ) -> None:
-    real_import_module = importlib.import_module
-
-    def fake(name: str, package: str | None = None):
-        if name == "pytilpack.cli.babel":
-            raise ImportError(
-                "internal detail: OPTIONAL_DEP_REVIEW_SENTINEL",
-                name="babel.messages.catalog",
-            )
-        return real_import_module(name, package)
-
-    monkeypatch.setattr(pytilpack.cli.main.importlib, "import_module", fake)
+    _fake_import_failure(
+        monkeypatch,
+        "pytilpack.cli.babel",
+        ImportError("internal detail: OPTIONAL_DEP_REVIEW_SENTINEL", name="babel.messages.catalog"),
+    )
 
     with pytest.raises(SystemExit) as help_exc_info:
         pytilpack.cli.main.main(["--help"])
@@ -226,52 +218,32 @@ def test_main_incompatible_optional_dep_exits(
 
 
 def test_main_internal_import_error_reraised(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_import_module = importlib.import_module
-
-    def fake(name: str, package: str | None = None):
-        if name == "pytilpack.cli.mcp":
-            raise ModuleNotFoundError(
-                "No module named 'pytilpack.htmlrag'",
-                name="pytilpack.htmlrag",
-            )
-        return real_import_module(name, package)
-
-    monkeypatch.setattr(pytilpack.cli.main.importlib, "import_module", fake)
+    error = ModuleNotFoundError("No module named 'pytilpack.htmlrag'", name="pytilpack.htmlrag")
+    _fake_import_failure(monkeypatch, "pytilpack.cli.mcp", error)
 
     with pytest.raises(ModuleNotFoundError) as exc_info:
         pytilpack.cli.main.main(["--help"])
+    assert exc_info.value is error
     assert exc_info.value.name == "pytilpack.htmlrag"
 
 
 def test_main_import_error_without_name_reraised(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_import_module = importlib.import_module
+    error = ImportError("判別材料のないインポート失敗")
+    _fake_import_failure(monkeypatch, "pytilpack.cli.mcp", error)
 
-    def fake(name: str, package: str | None = None):
-        if name == "pytilpack.cli.mcp":
-            raise ImportError("判別材料のないインポート失敗")
-        return real_import_module(name, package)
-
-    monkeypatch.setattr(pytilpack.cli.main.importlib, "import_module", fake)
-
-    with pytest.raises(ImportError):
+    with pytest.raises(ImportError) as exc_info:
         pytilpack.cli.main.main(["--help"])
+    assert exc_info.value is error
 
 
 @pytest.fixture(name="fake_wrapped_missing_greenlet")
 def _fake_wrapped_missing_greenlet(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_import_module = importlib.import_module
-
-    def fake(name: str, package: str | None = None):
-        if name == "pytilpack.cli.wait_for_db_connection":
-            try:
-                raise ModuleNotFoundError("No module named 'greenlet'", name="greenlet")
-            except ModuleNotFoundError as e:
-                raise ImportError(
-                    "The SQLAlchemy asyncio module requires that the Python 'greenlet' library is installed."
-                ) from e
-        return real_import_module(name, package)
-
-    monkeypatch.setattr(pytilpack.cli.main.importlib, "import_module", fake)
+    _fake_import_failure(
+        monkeypatch,
+        "pytilpack.cli.wait_for_db_connection",
+        ImportError("The SQLAlchemy asyncio module requires that the Python 'greenlet' library is installed."),
+        cause=ModuleNotFoundError("No module named 'greenlet'", name="greenlet"),
+    )
     monkeypatch.setattr(logging, "basicConfig", lambda *args, **kwargs: None)
 
 
