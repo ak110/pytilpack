@@ -44,7 +44,7 @@ AGENTS.mdが作業ごとに指定するスキルと、該当する参照資料�
 CLI名は従来どおり `pyfltr` である。仮想環境の有効化やPATH上の別の `pyfltr` には依存しない。
 
 ```bash
-uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run <path>
+env --unset=UV_PYTHON uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run <path>
 ```
 
 pytestでは変更影響選択（`pytest-impact-selection`）を有効にしている。

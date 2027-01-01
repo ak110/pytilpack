@@ -20,7 +20,7 @@ verifies:
 対象コードを変えたら実装と期待値の対応を確認し、次のテストを再実行する。
 
 ```bash
-uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run tests/pathlib_sync_links_test.py
+env --unset=UV_PYTHON uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run tests/pathlib_sync_links_test.py
 ```
 
 テストは各ケースで`pytilpack.pathlib.sync`と同期CLIのサブコマンドをそれぞれ1回呼び、一時ディレクトリの前後を比較する。

@@ -42,7 +42,7 @@
 変更ファイルと参照をたどって特定した利用側のテスト・lint対象を次のコマンドに渡す。
 
 ```bash
-uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run <path>
+env --unset=UV_PYTHON uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run <path>
 ```
 
 共通設定・`conftest.py`・依存のバージョン指定・ロックファイルなどで利用側を列挙しきれない場合も、CIとの重複を減らすため全体の実行に広げず列挙できた範囲を指定し、残りはCIで確かめる。
@@ -50,7 +50,7 @@ uvx --exclude-newer-package pyfltr2=false --from pyfltr2 pyfltr run <path>
 
 ホストのCPUを占めないよう、作業中の検証と`make test`では`pylint`と実ブラウザーの試験を省く。
 実ブラウザーの試験（`tests/quart/encrypted_transport_browser_test.py`）はCIで実行する。
-`EncryptedTransport`かこの試験を直す時は、関係する試験を`uv run --frozen pytest <ファイル>::<試験名>`で指定して動かす。
+`EncryptedTransport`かこの試験を直す時は、関係する試験を`env --unset=UV_PYTHON uv run --frozen pytest <ファイル>::<試験名>`で指定して動かす。
 
 公開へ渡す前に、変更したPythonファイルだけにまとめて1回`pylint`をかけ、指摘を直す。
 上の`pyfltr run`に`--commands=pylint --enable=pylint`を足し、変更した`.py`ファイルだけを渡す。
